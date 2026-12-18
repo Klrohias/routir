@@ -73,7 +73,7 @@ pub(crate) async fn delete_project(app: App, headers: HeaderMap, project: Uuid) 
     Ok(json!({}))
 }
 
-pub async fn authorize(app: &App, headers: &HeaderMap, project: Uuid) -> Result<()> {
+pub async fn authorize(app: &App, headers: &HeaderMap, project: Uuid) -> Result<Uuid> {
     let user = app.user(headers).await?;
     app.db
         .query_one(sql(
@@ -83,51 +83,89 @@ pub async fn authorize(app: &App, headers: &HeaderMap, project: Uuid) -> Result<
         ))
         .await?
         .ok_or(MISSING)?;
-    Ok(())
+    Ok(user.id)
 }
 
 pub(crate) async fn keys(app: App, headers: HeaderMap, project: Uuid) -> Result {
-    authorize(&app, &headers, project).await?;
+    let actor = authorize(&app, &headers, project).await?;
     list(
         &app.db,
         "SELECT k.id,k.name,key_prefix,last_used_at,k.created_at,k.enabled,k.allowed_models,
+                k.created_by,u.username AS creator,
+                (p.user_id=$2 OR (k.created_by=$2 AND EXISTS(SELECT 1 FROM project_members
+                  WHERE project_id=p.id AND user_id=$2 AND role='developer'))) AS can_manage,
                 k.allowed_protocols,k.spending_limit,k.expires_at,k.networks,k.daily,
                 (SELECT coalesce(sum(CASE WHEN finished_at IS NULL THEN reserved ELSE cost END),0)
                  FROM usage_logs WHERE api_key_id=k.id) AS spent
-         FROM api_keys k WHERE k.project_id=$1 AND k.deleted_at IS NULL ORDER BY created_at DESC",
-        vec![project.into()],
+         FROM api_keys k JOIN users u ON u.id=k.created_by JOIN projects p ON p.id=k.project_id
+         WHERE k.project_id=$1 AND k.deleted_at IS NULL ORDER BY k.created_at DESC",
+        vec![project.into(), actor.into()],
     )
     .await
 }
 
+pub(super) async fn key_access(
+    app: &App,
+    actor: Uuid,
+    project: Uuid,
+    key: Option<Uuid>,
+) -> Result<sea_orm::DatabaseTransaction> {
+    let tx = app.db.begin().await?;
+    let owner_id: Uuid = tx
+        .query_one(sql(
+            "SELECT user_id FROM projects WHERE id=$1 AND deleted_at IS NULL FOR SHARE",
+            vec![project.into()],
+        ))
+        .await?
+        .ok_or(DENIED)?
+        .try_get_by(0)?;
+    if actor != owner_id {
+        tx.query_one(sql(
+            "SELECT 1 FROM project_members WHERE project_id=$1 AND user_id=$2 AND role='developer' FOR SHARE",
+            vec![project.into(),actor.into()],
+        )).await?.ok_or(DENIED)?;
+        if let Some(id) = key {
+            tx.query_one(sql(
+                "SELECT 1 FROM api_keys WHERE project_id=$1 AND id=$2 AND created_by=$3 AND deleted_at IS NULL FOR UPDATE",
+                vec![project.into(),id.into(),actor.into()],
+            )).await?.ok_or(DENIED)?;
+        }
+    }
+    Ok(tx)
+}
+
 pub(crate) async fn create_key(app: App, headers: HeaderMap, project: Uuid, input: Key) -> Result {
-    owner(&app, &headers, project).await?;
+    let actor = app.user(&headers).await?.id;
+    let tx = key_access(&app, actor, project, None).await?;
     let key = format!("rk_{}", random());
     let mut data = one(
-        &app.db,
-        "INSERT INTO api_keys(project_id,name,key_hash,key_prefix) SELECT id,$2,$3,$4 FROM projects WHERE id=$1 AND deleted_at IS NULL FOR SHARE
+        &tx,
+        "INSERT INTO api_keys(project_id,name,key_hash,key_prefix,created_by) VALUES ($1,$2,$3,$4,$5)
          RETURNING to_jsonb(api_keys)-'key_hash'",
         vec![
             project.into(),
             name(&input.name)?.into(),
             digest(&key).into(),
             key[..11].into(),
+            actor.into(),
         ],
     )
     .await?;
+    tx.commit().await?;
     data["key"] = json!(key);
     Ok(data)
 }
 
 pub(crate) async fn delete_key(app: App, headers: HeaderMap, project: Uuid, key: Uuid) -> Result {
-    owner(&app, &headers, project).await?;
+    let tx = key_access(&app, app.user(&headers).await?.id, project, Some(key)).await?;
     one(
-        &app.db,
+        &tx,
         "UPDATE api_keys SET enabled=false, deleted_at=now(), key_hash='revoked:' || id::text
          WHERE project_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING to_jsonb(id)",
         vec![project.into(), key.into()],
     )
     .await?;
+    tx.commit().await?;
     Ok(json!({}))
 }
 
@@ -137,14 +175,16 @@ pub(crate) async fn toggle_key(
     (project, key): (Uuid, Uuid),
     input: Toggle,
 ) -> Result {
-    owner(&app, &headers, project).await?;
-    one(
-        &app.db,
+    let tx = key_access(&app, app.user(&headers).await?.id, project, Some(key)).await?;
+    let result = one(
+        &tx,
         "UPDATE api_keys SET enabled=$3 WHERE project_id=$1 AND id=$2 AND deleted_at IS NULL
          RETURNING to_jsonb(api_keys)-'key_hash'",
         vec![project.into(), key.into(), input.enabled.into()],
     )
-    .await
+    .await?;
+    tx.commit().await?;
+    Ok(result)
 }
 
 pub(crate) async fn usage(app: App, headers: HeaderMap, project: Uuid, page: Page) -> Result {
@@ -305,7 +345,7 @@ pub(crate) async fn key_policy(
     (project, key): (Uuid, Uuid),
     input: KeyPolicy,
 ) -> Result {
-    owner(&app, &headers, project).await?;
+    let tx = key_access(&app, app.user(&headers).await?.id, project, Some(key)).await?;
     if input
         .allowed_protocols
         .iter()
@@ -317,8 +357,7 @@ pub(crate) async fn key_policy(
     {
         return Err(bad("请检查协议或模型权限"));
     }
-    let result = app
-        .db
+    let result = tx
         .execute(sql(
             "UPDATE api_keys SET spending_limit=$3::text::numeric,expires_at=$4,allowed_models=$5,
          allowed_protocols=$6,name=coalesce($7,name),enabled=coalesce($8,enabled)
@@ -338,13 +377,14 @@ pub(crate) async fn key_policy(
     if result.rows_affected() == 0 {
         return Err(MISSING);
     }
+    tx.commit().await?;
     Ok(json!({}))
 }
 
 pub(crate) async fn ledger(app: App, headers: HeaderMap, filter: Ledger) -> Result {
     let user = app.user(&headers).await?;
     if let Some(project) = filter.project {
-        authorize(&app, &headers, project).await?
+        authorize(&app, &headers, project).await?;
     }
     list(&app.db,"WITH entries AS (
         SELECT l.created_at,l.id,l.status, (to_jsonb(l)-'upstream_id'-'user_id'-'heartbeat'-'review'-'reviewer'-'attempts'-'purchase'-'supplier_cost'-'expected_tokens')||

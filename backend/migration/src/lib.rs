@@ -4,6 +4,8 @@ mod m20261218_000001_init;
 mod m20261218_000002_revoke_keys;
 mod m20261218_000003_management;
 mod m20261218_000004_operations;
+mod m20261218_000005_key_creators;
+mod m20261218_000006_agreements;
 
 pub struct Migrator;
 
@@ -15,6 +17,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261218_000002_revoke_keys::Migration),
             Box::new(m20261218_000003_management::Migration),
             Box::new(m20261218_000004_operations::Migration),
+            Box::new(m20261218_000005_key_creators::Migration),
+            Box::new(m20261218_000006_agreements::Migration),
         ]
     }
 }

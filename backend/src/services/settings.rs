@@ -36,6 +36,7 @@ pub(crate) async fn settings(app: App) -> Result {
     one(
             &app.db,
             "SELECT to_jsonb(public_settings) FROM (SELECT registration_enabled,verification_enabled,code_minutes,recovery_enabled,smtp IS NOT NULL AS smtp_ready,
+                published_agreements(agreements) AS agreements,agreement_version(agreements) AS agreement_version,
                 site_name,site_url,logo_url,site_description FROM settings) public_settings",
             vec![],
         )
@@ -56,6 +57,22 @@ pub(crate) async fn update_settings(app: App, headers: HeaderMap, input: Setting
     }
     let site_url = web_address(&input.site_url, true)?;
     let logo_url = web_address(&input.logo_url, false)?;
+    let mut agreements = input.runtime.agreements;
+    if let Some(docs) = &mut agreements {
+        for doc in [&mut docs.terms, &mut docs.privacy] {
+            if !matches!(doc.mode.as_str(), "url" | "markdown") || doc.content.len() > 256 * 1024 {
+                return Err(bad("协议格式无效或正文超过 256 KiB"));
+            }
+            if doc.enabled {
+                if doc.content.trim().is_empty() {
+                    return Err(bad("请填写已启用的服务条款或隐私政策"));
+                }
+                if doc.mode == "url" {
+                    doc.content = web_address(&doc.content, false)?;
+                }
+            }
+        }
+    }
     let level = input.runtime.log_level;
     if !matches!(
         level.as_str(),
@@ -92,7 +109,8 @@ pub(crate) async fn update_settings(app: App, headers: HeaderMap, input: Setting
     tx.execute(sql(
         "UPDATE settings SET registration_enabled=$1,verification_enabled=$2,code_minutes=$3,
                 site_name=$4,site_url=$5,
-                logo_url=$6,site_description=$7,recovery_enabled=$8,smtp=$9,log_level=$10",
+                logo_url=$6,site_description=$7,recovery_enabled=$8,smtp=$9,log_level=$10,
+                agreements=coalesce($11,agreements)",
         vec![
             input.registration_enabled.into(),
             input.verification_enabled.into(),
@@ -104,6 +122,7 @@ pub(crate) async fn update_settings(app: App, headers: HeaderMap, input: Setting
             input.recovery_enabled.into(),
             mail.into(),
             level.clone().into(),
+            agreements.map(|docs| json!(docs)).into(),
         ],
     ))
     .await?;
@@ -117,6 +136,7 @@ pub(crate) async fn update_settings(app: App, headers: HeaderMap, input: Setting
 pub(crate) async fn read(app: App, headers: HeaderMap) -> Result {
     app.admin(&headers).await?;
     let mut result = current(&app).await?;
+    result["agreements"] = one(&app.db, "SELECT agreements FROM settings", vec![]).await?;
     if let Some(fields) = result["smtp"].as_object_mut() {
         let password = fields
             .remove("secret")

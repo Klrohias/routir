@@ -34,13 +34,13 @@ const route = useRoute()
 const router = useRouter()
 const dialog = ref<{type:string; item:Row}>()
 const {
-  page, title, upstreamId, owner, keyListPath, available,
+  page, title, upstreamId, canCreateKey, keyListPath, available,
   ready, failed, busy, refreshing, load, rows, usage, isUsage, firstUse, days, changeRange,
 } = useConsoleData(() => Boolean(dialog.value))
 
 const actions: Partial<Record<Page,string>> = {projects:'新建项目', keys:'创建密钥', channels:'新建渠道', upstreams:'添加上游', prices:'设置价格', codes:'批量生成', billing:'兑换充值',users:'新建用户'}
 const headings: Partial<Record<Page,string[]>> = {
-  keys:['密钥名称','前缀','最近使用','状态'], channels:['渠道名称','描述','倍率','状态'], upstreams:['上游名称','渠道','模型','优先级 / 权重','状态'], prices:['模型','输入 / 1M tokens','输出 / 1M tokens','图片输入 / 1M','生图 / 张','来源'], codes:['兑换码','额度','创建时间','兑换用户'], users:['用户名','邮箱','角色','余额','状态'],
+  keys:['密钥名称','创建者','前缀','最近使用','状态'], channels:['渠道名称','描述','倍率','状态'], upstreams:['上游名称','渠道','模型','优先级 / 权重','状态'], prices:['模型','输入 / 1M tokens','输出 / 1M tokens','图片输入 / 1M','生图 / 张','来源'], codes:['兑换码','额度','创建时间','兑换用户'], users:['用户名','邮箱','角色','余额','状态'],
 }
 const priceForm=ref<Row>()
 const selectedKey=computed(()=>rows.value.find(item=>item.id===route.params.key))
@@ -155,8 +155,8 @@ function exportCodes() {
         <option value="1">过去 24 小时</option><option value="7">过去 7 天</option><option value="30">过去 30 天</option><option value="0">全部时间 · 明细</option>
       </select>
       <button v-if="isUsage" class="refresh" title="刷新" :disabled="busy" @click="load()"><RefreshCw :class="{spin:busy && !refreshing}"/><span>刷新</span></button>
-      <button v-if="actions[page] && (page!=='keys' || owner)" class="primary" @click="edit(page)"><Plus/>{{ actions[page] }}</button>
-      <button v-if="page === 'overview' && owner && !firstUse" class="primary" @click="edit('keys')"><Plus/>创建密钥</button>
+      <button v-if="actions[page] && (page!=='keys' || canCreateKey)" class="primary" @click="edit(page)"><Plus/>{{ actions[page] }}</button>
+      <button v-if="page === 'overview' && canCreateKey && !firstUse" class="primary" @click="edit('keys')"><Plus/>创建密钥</button>
     </div>
     <ActivityReport v-if="isUsage" :page="page" :usage="usage" :first-use="firstUse" :busy="busy" @create="edit('keys')" @range="changeRange"/>
     <section class="panel details" v-else-if="page === 'billing'"><Wallet/><p>当前可用余额</p><h1>{{ money(available) }}</h1><p>冻结中 {{ money(store.user?.frozen || 0) }} · 总余额 {{ money(store.user?.balance || 0) }}</p><p>通过兑换码为账户充值。所有项目共用此余额。</p></section>
@@ -177,7 +177,7 @@ function exportCodes() {
         <Paged v-if="visibleRows.length" :items="visibleRows" :reset="filter+unpriced" v-slot="{items}">
         <div class="scroll"><table><thead><tr><th v-for="label in headings[page]" :key="label">{{ label }}</th><th></th></tr></thead>
         <tbody><tr v-for="item in items" :key="item.id || item.model">
-          <template v-if="page==='keys'"><td>{{ item.name }}<small>{{money(item.spent)}} / {{item.spending_limit==null?'不限':money(item.spending_limit)}}</small></td><td><code>{{ item.key_prefix }}…</code></td><td>{{ time(item.last_used_at) }}<small v-if="item.expires_at">{{ Date.parse(item.expires_at)<=Date.now()?'已过期':'有效至 '+time(item.expires_at) }}</small></td></template>
+          <template v-if="page==='keys'"><td>{{ item.name }}<small>{{money(item.spent)}} / {{item.spending_limit==null?'不限':money(item.spending_limit)}}</small></td><td>{{item.creator}}</td><td><code>{{ item.key_prefix }}…</code></td><td>{{ time(item.last_used_at) }}<small v-if="item.expires_at">{{ Date.parse(item.expires_at)<=Date.now()?'已过期':'有效至 '+time(item.expires_at) }}</small></td></template>
           <template v-if="page==='channels'"><td>{{ item.name }}</td><td>{{ item.description || '—' }}</td><td>× {{ item.multiplier }}</td></template>
           <template v-if="page==='upstreams'"><td>{{ item.name }}</td><td>{{ store.channels.find(channel => channel.id === item.channel_id)?.name }}</td><td><span :title="item.models.join(', ')">{{ item.models.length }} 个模型</span></td><td>{{ item.priority }} / {{ item.weight }}</td></template>
           <td v-if="['keys','channels','upstreams'].includes(page)"><span class="badge" :class="{good:item.enabled}">{{ item.enabled ? '启用' : '已停用' }}</span></td>
@@ -185,7 +185,7 @@ function exportCodes() {
           <template v-if="page==='codes'"><td><code>{{ item.code }}</code></td><td>{{ money(item.amount) }}</td><td>{{ time(item.created_at) }}</td><td>{{ item.username || '未使用' }}</td></template>
           <template v-if="page==='users'"><td>{{ item.username }}</td><td>{{ item.email }}</td><td>{{ item.role === 'admin' ? '管理员' : '用户' }}</td><td>{{ money(item.balance) }}</td><td>{{ item.suspended ? '已停用' : '正常' }}</td></template>
           <td><div class="row">
-            <template v-if="page==='keys'"><RouterLink class="link" :to="`${keyListPath}/${item.id}`">{{owner?'管理':'查看详情'}}</RouterLink><button v-if="owner" class="link" @click="toggle(item)">{{ item.enabled ? '停用' : '启用' }}</button></template>
+            <template v-if="page==='keys'"><RouterLink class="link" :to="`${keyListPath}/${item.id}`">{{item.can_manage?'管理':'查看详情'}}</RouterLink><button v-if="item.can_manage" class="link" @click="toggle(item)">{{ item.enabled ? '停用' : '启用' }}</button></template>
             <template v-else-if="page==='codes'"><button class="link" @click="store.copy(item.code)">复制</button><button class="link" :disabled="busy" @click="removeCodes(item)">删除</button></template>
             <template v-else>
               <button v-if="page==='upstreams'" class="link" @click="edit('probe',item)"><Activity/>测活</button>

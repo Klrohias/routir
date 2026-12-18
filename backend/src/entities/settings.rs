@@ -1,4 +1,17 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Agreements {
+    pub terms: Document,
+    pub privacy: Document,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Document {
+    pub enabled: bool,
+    pub mode: String,
+    pub content: String,
+}
 
 #[derive(Deserialize)]
 pub(crate) struct Settings {
@@ -15,6 +28,7 @@ pub(crate) struct Settings {
 
 #[derive(Deserialize)]
 pub struct Runtime {
+    pub(crate) agreements: Option<Agreements>,
     pub log_level: String,
     // Clearing SMTP requires an explicit null.
     #[serde(deserialize_with = "Option::deserialize")]

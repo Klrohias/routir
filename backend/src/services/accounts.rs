@@ -156,13 +156,17 @@ pub(crate) async fn register(app: App, input: Registration) -> Result {
     let policy = one(
         &tx,
         "SELECT jsonb_build_object('registration_enabled',registration_enabled,
-         'verification_enabled',verification_enabled)
+         'verification_enabled',verification_enabled,'version',agreement_version(agreements))
          FROM settings FOR UPDATE",
         vec![],
     )
     .await?;
     if policy["registration_enabled"] != true {
         return Err(bad("注册已关闭"));
+    }
+    let version = policy["version"].as_str();
+    if version.is_some() && input.accepted_version.as_deref() != version {
+        return Err(bad("请阅读并同意最新注册协议后再注册"));
     }
     if policy["verification_enabled"] == true
         && !verify_code(&tx, &email, &input.code.unwrap_or_default()).await?
@@ -172,10 +176,10 @@ pub(crate) async fn register(app: App, input: Registration) -> Result {
     }
     let row = tx
         .query_one(sql(
-            "INSERT INTO users(username,email,password_hash,role) VALUES($1,$2,$3,CASE WHEN
-         EXISTS(SELECT 1 FROM users) THEN 'user' ELSE 'admin' END)
+            "INSERT INTO users(username,email,password_hash,role,accepted_version,accepted_at) VALUES($1,$2,$3,CASE WHEN
+         EXISTS(SELECT 1 FROM users) THEN 'user' ELSE 'admin' END,$4,CASE WHEN $4::text IS NOT NULL THEN now() END)
          RETURNING id",
-            vec![name.into(), email.into(), password.into()],
+            vec![name.into(), email.into(), password.into(),version.into()],
         ))
         .await?
         .ok_or(INTERNAL)?;
@@ -238,7 +242,7 @@ pub(crate) async fn users(app: App, headers: HeaderMap) -> Result {
     app.admin(&headers).await?;
     list(
         &app.db,
-        "SELECT id,username,email,role,balance,suspended,created_at
+        "SELECT id,username,email,role,balance,suspended,created_at,accepted_version,accepted_at
          FROM users ORDER BY created_at DESC,id DESC",
         vec![],
     )
@@ -359,6 +363,7 @@ pub(crate) async fn delete_user(app: App, headers: HeaderMap, id: Uuid) -> Resul
         .execute(sql(
             "DELETE FROM users WHERE id=$1 AND balance=0
         AND NOT EXISTS(SELECT 1 FROM projects WHERE user_id=$1)
+        AND NOT EXISTS(SELECT 1 FROM api_keys WHERE created_by=$1)
         AND NOT EXISTS(SELECT 1 FROM redeem_codes WHERE redeemed_by=$1)
         AND NOT EXISTS(SELECT 1 FROM balance_adjustments WHERE user_id=$1)
         AND NOT EXISTS(SELECT 1 FROM usage_logs WHERE user_id=$1 OR actor_id=$1)",
@@ -366,7 +371,7 @@ pub(crate) async fn delete_user(app: App, headers: HeaderMap, id: Uuid) -> Resul
         ))
         .await?;
     if removed.rows_affected() == 0 {
-        return Err(bad("账户有余额、项目、兑换或调用记录，请改用停用"));
+        return Err(bad("账户有余额、项目、密钥、兑换或调用记录，请改用停用"));
     }
     tx.commit().await?;
     Ok(json!({}))

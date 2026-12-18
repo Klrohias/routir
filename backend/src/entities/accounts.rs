@@ -15,6 +15,7 @@ pub(crate) struct Email {
 
 #[derive(Deserialize)]
 pub(crate) struct Registration {
+    pub(crate) accepted_version: Option<String>,
     pub(crate) username: String,
     pub(crate) email: String,
     pub(crate) password: String,

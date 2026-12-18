@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref,onMounted} from 'vue'
+import {computed,ref,onMounted} from 'vue'
 import { api } from '../../api/client'
 import { useWorkspaceStore } from '../../stores/workspace'
 import { money, time } from '../../utils/format'
@@ -9,7 +9,7 @@ import {endpoints} from '../../utils/studio'
 const props=defineProps<{item:Row}>()
 const emit=defineEmits(['saved'])
 const store=useWorkspaceStore()
-const owner=store.project?.access==='owner'
+const canManage=computed(()=>props.item.can_manage)
 const busy=ref(false)
 const name=ref<string>(props.item.name)
 const enabled=ref<boolean>(props.item.enabled)
@@ -19,7 +19,7 @@ const networks=ref<string>((props.item.networks||[]).join('\n'))
 const daily=ref<number|''>(props.item.daily??'')
 const secret=ref('')
 async function saveGuard(){
-  if(busy.value||!owner)return
+  if(busy.value||!canManage.value)return
   busy.value=true
   try{
     await api.put(path+'/guard',{networks:networks.value.split(/[\s,]+/).filter(Boolean),daily:daily.value===''?null:daily.value})
@@ -27,7 +27,7 @@ async function saveGuard(){
   }catch(error){store.fail(error)}finally{busy.value=false}
 }
 async function rotate(){
-  if(!owner||busy.value||!confirm('立即轮换密钥？旧凭证将立即失效。权限、限额与累计消费保持不变。'))return
+  if(!canManage.value||busy.value||!confirm('立即轮换密钥？旧凭证将立即失效。权限、限额与累计消费保持不变。'))return
   busy.value=true
   try{secret.value=(await api.post(path+'/rotate')).data.key}
   catch(error){store.fail(error)}finally{busy.value=false}
@@ -46,7 +46,7 @@ onMounted(async()=>{
   }catch(error){store.fail(error)}
 })
 async function save(){
-  if(!owner||busy.value)return
+  if(!canManage.value||busy.value)return
   if(!name.value.trim())return store.notify('请填写密钥名称')
   busy.value=true
   try{
@@ -61,7 +61,7 @@ async function save(){
   }catch(error){store.fail(error)}finally{busy.value=false}
 }
 async function remove(){
-  if(!owner||busy.value||!window.confirm(`永久删除密钥「${props.item.name}」(${props.item.key_prefix}…)？使用这把密钥的应用将无法继续发起请求。此操作不可撤销。`))return
+  if(!canManage.value||busy.value||!window.confirm(`永久删除密钥「${props.item.name}」(${props.item.key_prefix}…)？使用这把密钥的应用将无法继续发起请求。此操作不可撤销。`))return
   busy.value=true
   try{
     await api.delete(path)
@@ -71,22 +71,22 @@ async function remove(){
 }
 </script>
 <template>
-  <div class="title row"><RouterLink class="link" :to="listPath"><ArrowLeft/>返回列表</RouterLink><h1>{{owner?'管理密钥':'密钥详情'}}</h1><code>{{secret.slice(0,11)||item.key_prefix}}…</code></div>
+  <div class="title row"><RouterLink class="link" :to="listPath"><ArrowLeft/>返回列表</RouterLink><h1>{{canManage?'管理密钥':'密钥详情'}}</h1><code>{{secret.slice(0,11)||item.key_prefix}}…</code></div>
   <div class="form-grid">
     <form @submit.prevent="saveGuard" class="form-section">
       <h3>访问策略</h3>
-      <label>每日支出上限（美元，UTC）<input :disabled="!owner" type="number" min="0" step="0.0000000001" v-model.number="daily" placeholder="不限量"></label>
-      <label>IP 白名单<textarea rows="3" v-model="networks" :disabled="!owner" placeholder="每行一个 IPv4、IPv6 或 CIDR，留空不限制"/></label>
+      <label>每日支出上限（美元，UTC）<input :disabled="!canManage" type="number" min="0" step="0.0000000001" v-model.number="daily" placeholder="不限量"></label>
+      <label>IP 白名单<textarea rows="3" v-model="networks" :disabled="!canManage" placeholder="每行一个 IPv4、IPv6 或 CIDR，留空不限制"/></label>
       <small>与管理员策略同时生效。限额包含当日已扣费用与在途冻结；填 0 将阻止付费调用。</small>
-      <div v-if="owner"><button :disabled="busy">保存访问策略</button></div>
+      <div v-if="canManage"><button :disabled="busy">保存访问策略</button></div>
     </form>
-    <div v-if="owner" class="side-info"><section class="form-section"><h3>轮换凭证</h3>
+    <div v-if="canManage" class="side-info"><section class="form-section"><h3>轮换凭证</h3>
       <template v-if="secret"><p>完整凭证只显示一次，请立即保存。</p><code>{{secret}}</code><button @click="store.copy(secret)">复制新密钥</button><button @click="emit('saved')">我已保存</button></template>
       <template v-else><p>旧凭证立即失效，原有限额与消费记录保留。</p><button :disabled="busy" @click="rotate">轮换密钥</button></template>
     </section></div>
   </div>
   <form class="form-grid" @submit.prevent="save">
-    <fieldset :disabled="!owner||busy" class="form-section">
+    <fieldset :disabled="!canManage||busy" class="form-section">
       <h3>基本设置</h3>
       <label>密钥名称<input required maxlength="128" v-model="name" autocomplete="off"></label>
       <label class="check"><input type="checkbox" v-model="enabled">启用密钥</label>
@@ -101,15 +101,16 @@ async function remove(){
       <h3>模型权限 · {{models.length||'不限'}}</h3>
       <div class="choices"><label class="check" v-for="entry in options" :key="entry"><input type="checkbox" v-model="models" :value="entry">{{entry}}</label></div>
       <small v-if="!options.length">此渠道暂无已定价模型。</small>
-      <div><button v-if="owner" class="primary">保存更改</button></div>
+      <div><button v-if="canManage" class="primary">保存更改</button></div>
     </fieldset>
     <div class="side-info">
       <section class="form-section"><h3>密钥信息</h3>
+        <div>创建者 · {{item.creator}}</div>
         <div>创建时间 · {{time(item.created_at)}}</div><div>最近使用 · {{time(item.last_used_at)}}</div>
         <p>修改名称不会改变密钥值。模型和协议分别限制，留空表示不限，项目别名按目标模型校验。</p>
-        <small v-if="!owner">只有项目所有者可以管理密钥。</small>
+        <small v-if="!canManage">仅项目所有者和创建此密钥的开发者可以管理。</small>
       </section>
-      <section v-if="owner" class="form-section">
+      <section v-if="canManage" class="form-section">
         <h3>删除密钥</h3>
         <p>删除后无法恢复，历史流水仍会保留。若只是暂时停止调用，请取消启用并保存。</p>
         <div><button type="button" class="danger" :disabled="busy" @click="remove"><Trash2/>删除密钥</button></div>

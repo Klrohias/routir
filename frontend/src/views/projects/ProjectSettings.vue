@@ -98,7 +98,7 @@ async function save(){
       </form>
       <section class="panel form-section">
         <h3>项目成员</h3>
-        <small>只读成员可查看项目流水和配置。开发者还可使用项目密钥运行实验室，费用由所有者承担。</small>
+        <small>只读成员可查看项目流水和配置。开发者还可运行实验室、创建并管理自己的密钥。所有密钥共用项目预算，费用由所有者承担。降级或移除开发者会停用其密钥。</small>
         <div class="row"><b>{{project.owner_name}}</b><div class="grow"></div><span class="badge">所有者</span></div>
         <Paged :items="members" v-slot="{items}">
         <div v-for="entry in items" :key="entry.username+entry.role" class="row member">

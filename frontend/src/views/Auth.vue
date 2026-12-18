@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
+import { agreementTitles, type AgreementKey } from '../types/workspace'
 import { useRouter } from 'vue-router'
 import { ArrowRight, Eye, EyeOff, LockKeyhole, UserRound, Mail, ArrowUpRight } from 'lucide-vue-next'
 import { api } from '../api/client'
@@ -11,11 +12,18 @@ const store = useWorkspaceStore()
 const router = useRouter()
 const reset = ref(false)
 const signup = ref(false)
+const agreed = ref(false)
+const documents = computed(() => (Object.keys(agreementTitles) as AgreementKey[]).flatMap(key => {
+  const doc = store.site.agreements[key]
+  return doc?.enabled ? [{title:agreementTitles[key], href:doc.mode==='url' ? doc.content : `/legal/${key}`}] : []
+}))
+watch(() => store.site.agreement_version, () => agreed.value=false)
 const busy = ref(false)
 const visible = ref(false)
 const sending = ref(false)
 const form = reactive({identifier:'',username:'',password:'',email:'',code:''})
 function mode(next:string) {
+  agreed.value=false
   reset.value = next==='reset'
   signup.value = next==='signup'
   form.password = form.code = ''
@@ -30,10 +38,15 @@ async function submit() {
       mode('login')
       return store.notify('密码已重置，请重新登录')
     }
-    const {data} = await api.post(signup.value ? '/auth/register' : '/auth/login', form)
+    const {data} = signup.value
+      ? await api.post('/auth/register', {...form, accepted_version: agreed.value ? store.site.agreement_version : null})
+      : await api.post('/auth/login', form)
     localStorage.routirToken = data.token
     await router.replace('/projects')
-  } catch (error) { store.fail(error) } finally { busy.value = false }
+  } catch (error) {
+    store.fail(error)
+    if (signup.value) await store.loadSite().catch(store.fail)
+  } finally { busy.value = false }
 }
 async function send() {
   sending.value = true
@@ -59,7 +72,11 @@ async function send() {
           <label v-if="reset || store.site.verification_enabled">验证码<div class="row"><input required v-model="form.code" placeholder="6 位验证码"><button type="button" :disabled="sending" @click="send">发送验证码</button></div></label>
         </template>
         <label>{{ reset ? "新密码" : "密码" }}<div class="field"><LockKeyhole/><input :type="visible ? 'text' : 'password'" required :autocomplete="signup || reset ? 'new-password' : 'current-password'" v-model="form.password" :placeholder="signup || reset ? '至少 8 个字符' : '输入密码'"><button type="button" class="icon" aria-label="显示或隐藏密码" @click="visible = !visible"><EyeOff v-if="visible"/><Eye v-else/></button></div></label>
-        <button class="primary" :disabled="busy">{{ busy ? '请稍候…' : reset ? '重置密码' : signup ? '注册并登录' : '登录' }}<ArrowRight/></button>
+        <div v-if="signup && documents.length" class="consent">
+          <input id="accept-docs" type="checkbox" required v-model="agreed" aria-describedby="agreement-links">
+          <span id="agreement-links"><label for="accept-docs">我已阅读并同意</label><template v-for="(doc,index) in documents" :key="doc.title">{{index?'和':''}}<a :href="doc.href" target="_blank" rel="noopener noreferrer">《{{doc.title}}》</a></template></span>
+        </div>
+        <button class="primary" :disabled="busy || (signup && documents.length>0 && !agreed)">{{ busy ? '请稍候…' : reset ? '重置密码' : signup ? '注册并登录' : '登录' }}<ArrowRight/></button>
         <div class="row">
           <button class="link" v-if="reset || signup" type="button" @click="mode('login')">返回登录</button>
           <template v-else>
@@ -73,3 +90,11 @@ async function send() {
     <section class="intro" aria-hidden="true"><RoutingDiagram/></section>
   </main>
 </template>
+
+<style scoped>
+.consent{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:1.7}
+.consent input{width:16px;height:16px;margin:3px 0;flex:none;cursor:pointer}
+.consent label{display:inline;cursor:pointer;font:inherit}
+.consent a{color:var(--accent);white-space:nowrap}
+.consent a:hover{text-decoration:underline}
+</style>

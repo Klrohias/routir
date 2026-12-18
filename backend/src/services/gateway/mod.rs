@@ -51,7 +51,7 @@ pub(crate) async fn identity(
          k.allowed_models,k.allowed_protocols,NULL::uuid AS actor
          FROM api_keys k JOIN projects p ON p.id=k.project_id
          JOIN users u ON p.user_id=u.id JOIN channels c
-         ON c.id=p.channel_id WHERE k.key_hash=$1 AND (k.expires_at IS NULL OR
+         ON c.id=p.channel_id WHERE k.key_hash=$1 AND key_creator_active(k.project_id,k.created_by) AND (k.expires_at IS NULL OR
          k.expires_at>now()) AND p.enabled AND k.enabled AND NOT u.suspended AND c.enabled AND key_ip_ok(k.id,$2,$3)",
             vec![bearer(headers)?.into(),peer.ip().to_canonical().to_string().into(),forwarded(headers).into()],
         ))
@@ -77,7 +77,7 @@ pub(crate) async fn studio_identity(
          JOIN users u ON p.user_id=u.id JOIN channels c ON c.id=p.channel_id
          WHERE (u.id=$1 OR EXISTS(SELECT 1 FROM project_members
                 WHERE project_id=p.id AND user_id=$1 AND role='developer'))
-           AND p.id=$2 AND k.id=$3 AND (k.expires_at IS NULL OR k.expires_at>now())
+           AND p.id=$2 AND k.id=$3 AND key_creator_active(k.project_id,k.created_by) AND (k.expires_at IS NULL OR k.expires_at>now())
            AND p.enabled AND k.enabled AND NOT u.suspended AND c.enabled AND key_ip_ok(k.id,$4,$5)",
             vec![
                 actor.into(),

@@ -111,24 +111,27 @@ pub async fn rule(app: &App, input: Rule) -> Result {
 
 pub async fn update_key(
     app: &App,
-    owner: Uuid,
+    actor: Uuid,
     project: Uuid,
     key: Uuid,
     secret: Option<&str>,
     guard: Option<KeyGuard>,
 ) -> Result {
-    let params = vec![project.into(), key.into(), owner.into()];
+    let tx = super::projects::key_access(app, actor, project, Some(key)).await?;
+    let params = vec![project.into(), key.into()];
     let (change, extra) = if let Some(input) = guard {
         networks(&input.networks)?;
-        ("daily=$4::text::numeric,networks=ARRAY(SELECT value::inet::cidr FROM jsonb_array_elements_text($5))",vec![amount(input.daily)?.into(),json!(input.networks).into()])
+        ("daily=$3::text::numeric,networks=ARRAY(SELECT value::inet::cidr FROM jsonb_array_elements_text($4))",vec![amount(input.daily)?.into(),json!(input.networks).into()])
     } else {
         let token = secret.ok_or(MISSING)?;
         (
-            "key_hash=$4,key_prefix=$5",
+            "key_hash=$3,key_prefix=$4",
             vec![digest(token).into(), token[..11].into()],
         )
     };
-    one(&app.db,&format!("UPDATE api_keys k SET {change} FROM projects p WHERE p.id=$1 AND k.project_id=p.id AND k.id=$2 AND p.user_id=$3 AND k.deleted_at IS NULL AND p.deleted_at IS NULL RETURNING to_jsonb(k.id)"),[params,extra].concat()).await
+    let result = one(&tx,&format!("UPDATE api_keys SET {change} WHERE project_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING to_jsonb(id)"),[params,extra].concat()).await?;
+    tx.commit().await?;
+    Ok(result)
 }
 
 pub async fn cost(app: &App, input: Cost) -> Result {

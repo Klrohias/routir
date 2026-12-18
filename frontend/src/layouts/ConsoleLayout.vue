@@ -10,7 +10,7 @@ import { money } from '../utils/format'
 
 const store = useWorkspaceStore()
 const route = useRoute()
-const { page, title, upstreamId, owner, keyListPath, available } = useConsolePage()
+const { page, title, upstreamId, keyListPath, available } = useConsolePage()
 const open = ref(false)
 const compact = ref(false)
 const switching = ref(false)
@@ -39,7 +39,7 @@ watch(() => route.path, () => {
           </div>
         </template>
         <ChevronRight/><RouterLink v-if="upstreamId" to="/upstreams">{{ title }}</RouterLink><RouterLink v-else-if="route.params.key" :to="keyListPath">{{ title }}</RouterLink><b v-else>{{ title }}</b>
-        <template v-if="route.params.key"><ChevronRight/><b>{{owner?'管理密钥':'密钥详情'}}</b></template>
+        <template v-if="route.params.key"><ChevronRight/><b>密钥详情</b></template>
         <template v-if="upstreamId"><ChevronRight/><b>{{ upstreamId === 'new' ? '添加上游' : '编辑上游' }}</b></template>
       </div>
       <div class="grow"></div>
