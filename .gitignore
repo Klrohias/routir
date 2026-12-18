@@ -1,0 +1,10 @@
+.env
+.routir-key
+.env.*
+!.env.example
+target/
+node_modules/
+.pnpm-store/
+dist/
+*.log
+.DS_Store

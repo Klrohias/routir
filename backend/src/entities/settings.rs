@@ -1,0 +1,33 @@
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+pub(crate) struct Settings {
+    pub(crate) runtime: Runtime,
+    pub(crate) registration_enabled: bool,
+    pub(crate) verification_enabled: bool,
+    pub(crate) recovery_enabled: bool,
+    pub(crate) code_minutes: i32,
+    pub(crate) site_name: String,
+    pub(crate) site_url: String,
+    pub(crate) logo_url: String,
+    pub(crate) site_description: String,
+}
+
+#[derive(Deserialize)]
+pub struct Runtime {
+    pub log_level: String,
+    // Clearing SMTP requires an explicit null.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub smtp: Option<Smtp>,
+}
+
+#[derive(Deserialize)]
+pub struct Smtp {
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) mode: String,
+    pub(crate) username: String,
+    pub(crate) from: String,
+    #[serde(default)]
+    pub(crate) password: String,
+}

@@ -1,0 +1,33 @@
+[package]
+name = "routir"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+logos = "0.16"
+multer = "3"
+rust-embed = { version = "8", features = ["debug-embed", "mime-guess"] }
+axum = { version = "0.7", features = ["ws", "macros"] }
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+dotenvy = "0.15"
+futures-util = "0.3"
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "builder", "smtp-transport"] }
+ring = "0.17"
+hex = "0.4"
+routir-migration = { path = "migration" }
+argon2 = "0.5"
+rand = "0.8"
+sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+sea-orm = { version = "1.1", default-features = false, features = ["sqlx-postgres", "runtime-tokio-rustls", "macros", "with-uuid", "with-chrono", "with-json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[workspace]
+members = ["migration"]

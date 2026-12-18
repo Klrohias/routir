@@ -1,0 +1,11 @@
+{
+  "name": "routir-console",
+  "private": true,
+  "type": "module",
+  "scripts": {"dev": "vite", "build": "vue-tsc --noEmit && vite build", "typecheck": "vue-tsc --noEmit"},
+  "dependencies": {
+    "markdown-it": "^14.1.1",
+    "axios": "^1.13.2", "lucide-vue-next": "^0.562.0", "pinia": "^3.0.4", "vue": "^3.5.26", "vue-router": "^4.6.4"
+  },
+  "devDependencies": {"@types/markdown-it": "^14.1.2", "@vitejs/plugin-vue": "^6.0.3", "typescript": "^5.9.3", "vite": "^7.3.0", "vue-tsc": "^3.2.2"}
+}
