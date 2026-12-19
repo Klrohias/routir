@@ -7,6 +7,7 @@ use sea_orm::ConnectionTrait;
 use serde_json::{json, Value as Data};
 
 use crate::entities::redeem::{Batch, Redeem};
+use crate::services::turnstile;
 use rand::{rngs::OsRng, Rng};
 
 pub(crate) async fn generate(app: App, headers: HeaderMap, input: Batch) -> Result {
@@ -59,6 +60,7 @@ pub(crate) async fn remove(app: App, headers: HeaderMap, id: Option<uuid::Uuid>)
 }
 
 pub(crate) async fn redeem(app: App, headers: HeaderMap, input: Redeem) -> Result {
+    turnstile::verify(&app, "redeem", input.turnstile_token.as_deref()).await?;
     let user = app.user(&headers).await?;
     let row = app
         .db

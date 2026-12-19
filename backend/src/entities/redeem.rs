@@ -9,4 +9,5 @@ pub(crate) struct Batch {
 #[derive(Deserialize)]
 pub(crate) struct Redeem {
     pub(crate) code: String,
+    pub(crate) turnstile_token: Option<String>,
 }

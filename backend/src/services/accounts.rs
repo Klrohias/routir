@@ -9,6 +9,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::mail::smtp;
+use super::turnstile;
 use crate::entities::accounts::{Email, Login, Profile, Registration, Reset, Update};
 use argon2::{
     password_hash::{PasswordHash, SaltString},
@@ -149,6 +150,7 @@ async fn issue(app: &App, email: &str, scope: &str, purpose: &str, policy: &str)
 }
 
 pub(crate) async fn register(app: App, input: Registration) -> Result {
+    turnstile::verify(&app, "register", input.turnstile_token.as_deref()).await?;
     let email = normalize(&input.email)?;
     let name = username(&input.username)?;
     let password = hash_password(input.password).await?;
@@ -188,6 +190,7 @@ pub(crate) async fn register(app: App, input: Registration) -> Result {
 }
 
 pub(crate) async fn login(app: App, input: Login) -> Result {
+    turnstile::verify(&app, "login", input.turnstile_token.as_deref()).await?;
     let row = app
         .db
         .query_one(sql(

@@ -29,10 +29,21 @@ pub(crate) struct Settings {
 #[derive(Deserialize)]
 pub struct Runtime {
     pub(crate) agreements: Option<Agreements>,
+    pub(crate) turnstile: Option<Turnstile>,
     pub log_level: String,
     // Clearing SMTP requires an explicit null.
     #[serde(deserialize_with = "Option::deserialize")]
     pub smtp: Option<Smtp>,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+pub(crate) struct Turnstile {
+    pub enabled: bool,
+    pub site_key: String,
+    pub secret_key: String,
+    pub login: bool,
+    pub register: bool,
+    pub redeem: bool,
 }
 
 #[derive(Deserialize)]

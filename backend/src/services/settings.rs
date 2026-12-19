@@ -37,7 +37,8 @@ pub(crate) async fn settings(app: App) -> Result {
             &app.db,
             "SELECT to_jsonb(public_settings) FROM (SELECT registration_enabled,verification_enabled,code_minutes,recovery_enabled,smtp IS NOT NULL AS smtp_ready,
                 published_agreements(agreements) AS agreements,agreement_version(agreements) AS agreement_version,
-                site_name,site_url,logo_url,site_description FROM settings) public_settings",
+                site_name,site_url,logo_url,site_description,
+                jsonb_build_object('enabled',turnstile->'enabled','site_key',turnstile->'site_key','login',turnstile->'login','register',turnstile->'register','redeem',turnstile->'redeem') AS turnstile FROM settings) public_settings",
             vec![],
         )
         .await
@@ -74,6 +75,12 @@ pub(crate) async fn update_settings(app: App, headers: HeaderMap, input: Setting
         }
     }
     let level = input.runtime.log_level;
+    let mut captcha = input.runtime.turnstile;
+    if let Some(c) = &captcha {
+        if c.enabled && (c.site_key.trim().is_empty() || c.secret_key.trim().is_empty()) {
+            return Err(bad("Turnstile 开启时必须填写站点密钥和密钥"));
+        }
+    }
     if !matches!(
         level.as_str(),
         "error" | "warn" | "info" | "debug" | "trace"
@@ -81,6 +88,17 @@ pub(crate) async fn update_settings(app: App, headers: HeaderMap, input: Setting
         return Err(bad("日志级别无效"));
     }
     let tx = app.db.begin().await?;
+    if let Some(c) = &mut captcha {
+        if c.secret_key.trim().is_empty() {
+            let existing = one(
+                &tx,
+                "SELECT turnstile->>'secret_key' FROM settings FOR UPDATE",
+                vec![],
+            )
+            .await?;
+            c.secret_key = existing.as_str().unwrap_or_default().to_owned();
+        }
+    }
     let mail = if let Some(smtp) = input.runtime.smtp {
         let stored = one(
             &tx,
@@ -110,7 +128,7 @@ pub(crate) async fn update_settings(app: App, headers: HeaderMap, input: Setting
         "UPDATE settings SET registration_enabled=$1,verification_enabled=$2,code_minutes=$3,
                 site_name=$4,site_url=$5,
                 logo_url=$6,site_description=$7,recovery_enabled=$8,smtp=$9,log_level=$10,
-                agreements=coalesce($11,agreements)",
+                agreements=coalesce($11,agreements),turnstile=coalesce($12,turnstile)",
         vec![
             input.registration_enabled.into(),
             input.verification_enabled.into(),
@@ -123,6 +141,7 @@ pub(crate) async fn update_settings(app: App, headers: HeaderMap, input: Setting
             mail.into(),
             level.clone().into(),
             agreements.map(|docs| json!(docs)).into(),
+            captcha.map(|c| json!(c)).into(),
         ],
     ))
     .await?;
@@ -137,6 +156,12 @@ pub(crate) async fn read(app: App, headers: HeaderMap) -> Result {
     app.admin(&headers).await?;
     let mut result = current(&app).await?;
     result["agreements"] = one(&app.db, "SELECT agreements FROM settings", vec![]).await?;
+    let mut captcha = one(&app.db, "SELECT turnstile FROM settings", vec![]).await?;
+    captcha.as_object_mut().map(|o| {
+        o.remove("secret_key");
+        o.insert("has_secret_key".into(), json!(true));
+    });
+    result["turnstile"] = captcha;
     if let Some(fields) = result["smtp"].as_object_mut() {
         let password = fields
             .remove("secret")

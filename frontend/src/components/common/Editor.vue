@@ -5,12 +5,14 @@ import { api } from '../../api/client'
 import { useWorkspaceStore } from '../../stores/workspace'
 import { money } from '../../utils/format'
 import type { Row } from '../../types/workspace'
+import Turnstile from './Turnstile.vue'
 
 const props = defineProps<{type:string;item:Row}>()
 const emit = defineEmits(['close','saved'])
 const store = useWorkspaceStore()
 const busy = ref(false)
 const secret = ref('')
+const turnstileToken = ref('')
 const titles:Record<string,string> = {projects:'项目',keys:'API 密钥',channels:'渠道',billing:'余额充值',codes:'批量生成兑换码',users:'用户'}
 const title = computed(() => secret.value ? '请保存你的密钥' : (props.item.id || props.item.model ? '编辑' : ['projects','channels','keys','users'].includes(props.type) ? '新建' : '') + titles[props.type])
 const available = computed(()=>store.channels.filter(channel=>channel.enabled))
@@ -24,7 +26,7 @@ if (props.type==='projects' && !available.value.some(channel=>channel.id===form.
 async function save() {
   busy.value = true
   try {
-    const payload = {...form}
+    const payload:Row = {...form, ...(props.type==='billing' ? {turnstile_token:turnstileToken.value} : {})}
     if(props.type==='users' && props.item.id){
       if(form.balance===props.item.balance) delete payload.balance
       else payload.previous_balance=props.item.balance
@@ -67,6 +69,7 @@ async function save() {
         </template>
         <template v-if="type==='codes'"><label>生成数量<input required type="number" min="1" max="10000" v-model.number="form.count"></label><label>每个兑换码的额度（美元）<input required type="number" min="0.00000001" step="0.00000001" v-model.number="form.amount"></label></template>
         <label v-if="type==='billing'">兑换码<input required v-model.trim="form.code" placeholder="RT-…"></label>
+        <Turnstile v-if="type==='billing'" :enabled="!!(store.site.turnstile?.enabled&&store.site.turnstile.redeem)" :site-key="store.site.turnstile?.site_key||''" @token="turnstileToken=$event"/>
         <footer class="row"><button type="button" :disabled="busy" @click="emit('close')">取消</button><button class="primary" :disabled="busy || (type==='projects' && !form.channel_id)">{{ busy ? '处理中…' : type === 'billing' ? '确认兑换' : '确认' }}</button></footer>
       </form>
     </section>

@@ -14,7 +14,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const project = computed(() => projects.value.find(item => item.id === current.value))
   const admin = computed(() => user.value?.role === 'admin')
   const notice = ref('')
-  const site = ref<Site>({agreements:{},agreement_version:null,site_name:'Routir', site_url:'', logo_url:'', site_description:'', recovery_enabled:false,smtp_ready:false,registration_enabled:false, verification_enabled:false, code_minutes:10})
+  const site = ref<Site>({agreements:{},agreement_version:null,turnstile:{enabled:false,site_key:'',login:false,register:false,redeem:false},site_name:'Routir', site_url:'', logo_url:'', site_description:'', recovery_enabled:false,smtp_ready:false,registration_enabled:false, verification_enabled:false, code_minutes:10})
   const endpoint = computed(() => (site.value.site_url || location.origin) + '/v1')
   async function loadSite(input?: Site) {
     const {data} = input ? await api.put<Site>('/settings',input) : await api.get<Site>('/settings')

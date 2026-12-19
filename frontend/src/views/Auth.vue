@@ -7,6 +7,7 @@ import { api } from '../api/client'
 import { useWorkspaceStore } from '../stores/workspace'
 import Brand from '../components/common/Brand.vue'
 import RoutingDiagram from '../components/common/RoutingDiagram.vue'
+import Turnstile from '../components/common/Turnstile.vue'
 
 const store = useWorkspaceStore()
 const router = useRouter()
@@ -22,12 +23,15 @@ const busy = ref(false)
 const visible = ref(false)
 const sending = ref(false)
 const form = reactive({identifier:'',username:'',password:'',email:'',code:''})
+const turnstileToken=ref('')
+const captchaEnabled=computed(()=>store.site.turnstile?.enabled && (signup.value ? store.site.turnstile.register : !reset.value && store.site.turnstile.login))
 function mode(next:string) {
   agreed.value=false
   reset.value = next==='reset'
   signup.value = next==='signup'
   form.password = form.code = ''
   visible.value = false
+  turnstileToken.value=''
 }
 async function submit() {
   busy.value = true
@@ -39,8 +43,8 @@ async function submit() {
       return store.notify('密码已重置，请重新登录')
     }
     const {data} = signup.value
-      ? await api.post('/auth/register', {...form, accepted_version: agreed.value ? store.site.agreement_version : null})
-      : await api.post('/auth/login', form)
+      ? await api.post('/auth/register', {...form, accepted_version: agreed.value ? store.site.agreement_version : null,turnstile_token:turnstileToken.value})
+      : await api.post('/auth/login', {...form,turnstile_token:turnstileToken.value})
     localStorage.routirToken = data.token
     await router.replace('/projects')
   } catch (error) {
@@ -77,6 +81,7 @@ async function send() {
           <span id="agreement-links"><label for="accept-docs">我已阅读并同意</label><template v-for="(doc,index) in documents" :key="doc.title">{{index?'和':''}}<a :href="doc.href" target="_blank" rel="noopener noreferrer">《{{doc.title}}》</a></template></span>
         </div>
         <button class="primary" :disabled="busy || (signup && documents.length>0 && !agreed)">{{ busy ? '请稍候…' : reset ? '重置密码' : signup ? '注册并登录' : '登录' }}<ArrowRight/></button>
+        <Turnstile :enabled="!!captchaEnabled" :site-key="store.site.turnstile?.site_key||''" @token="turnstileToken=$event"/>
         <div class="row">
           <button class="link" v-if="reset || signup" type="button" @click="mode('login')">返回登录</button>
           <template v-else>

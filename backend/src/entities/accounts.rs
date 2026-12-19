@@ -15,6 +15,7 @@ pub(crate) struct Email {
 
 #[derive(Deserialize)]
 pub(crate) struct Registration {
+    pub(crate) turnstile_token: Option<String>,
     pub(crate) accepted_version: Option<String>,
     pub(crate) username: String,
     pub(crate) email: String,
@@ -24,6 +25,7 @@ pub(crate) struct Registration {
 
 #[derive(Deserialize)]
 pub(crate) struct Login {
+    pub(crate) turnstile_token: Option<String>,
     pub(crate) identifier: String,
     pub(crate) password: String,
 }

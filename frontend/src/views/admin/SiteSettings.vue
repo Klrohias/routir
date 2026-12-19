@@ -10,6 +10,7 @@ const store = useWorkspaceStore()
 const locationOrigin = location.origin
 const form = reactive({...store.site})
 const agreements = ref<Record<AgreementKey, Agreement>>()
+const turnstile = reactive({enabled:false,site_key:'',secret_key:'',login:false,register:false,redeem:false,has_secret_key:false})
 const saving = ref(false)
 const ready = ref(false)
 const failed = ref(false)
@@ -30,6 +31,7 @@ async function load(){
   try{
     const {data}=await api.get('/settings/runtime')
     agreements.value=data.agreements
+    Object.assign(turnstile,data.turnstile)
     configured.value=!!data.smtp
     level.value=data.log_level
     if(data.smtp){
@@ -60,7 +62,7 @@ async function save(){
   if(!configured.value && (form.verification_enabled||form.recovery_enabled))return store.notify('请先关闭注册邮箱验证和密码找回，或配置 SMTP')
   saving.value=true
   try{
-    const settings={...form,runtime:{agreements:agreements.value,log_level:level.value,smtp:configured.value?payload.value:null}}
+    const settings={...form,runtime:{agreements:agreements.value,turnstile,log_level:level.value,smtp:configured.value?payload.value:null}}
     await store.loadSite(settings)
     Object.assign(form,store.site)
     original.value=configured.value&&!local.value?connection.value:''
@@ -127,6 +129,18 @@ async function save(){
               <label v-else>{{title}}正文<textarea required rows="10" placeholder="使用 Markdown 编写正文" v-model="agreements[key].content"/></label>
             </template>
           </div>
+        </section>
+        <section class="panel form-section">
+          <h3>Cloudflare Turnstile</h3>
+          <label class="check"><input type="checkbox" v-model="turnstile.enabled">启用 Turnstile</label>
+          <template v-if="turnstile.enabled">
+            <label>Site key<input required v-model.trim="turnstile.site_key" placeholder="0x…"></label>
+            <label>Secret key<input required type="password" v-model="turnstile.secret_key" :placeholder="turnstile.has_secret_key?'已保存，留空保持不变':'0x…'"></label>
+            <label class="check"><input type="checkbox" v-model="turnstile.login">登录时验证</label>
+            <label class="check"><input type="checkbox" v-model="turnstile.register">注册时验证</label>
+            <label class="check"><input type="checkbox" v-model="turnstile.redeem">兑换额度时验证</label>
+          </template>
+          <small>全局开关开启后，按场景开关执行验证。密钥仅保存在服务器。</small>
         </section>
         <section class="panel form-section">
           <h3><Terminal/>运行日志</h3>

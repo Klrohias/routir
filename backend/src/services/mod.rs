@@ -15,6 +15,7 @@ pub mod projects;
 pub mod redeem;
 pub mod reports;
 pub mod settings;
+pub mod turnstile;
 pub mod upstreams;
 mod validation;
 
