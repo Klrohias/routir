@@ -4,6 +4,7 @@ import {ArrowLeft, X, Calculator} from 'lucide-vue-next'
 import { api } from '../../api/client'
 import { useWorkspaceStore } from '../../stores/workspace'
 import { money } from '../../utils/format'
+import Paged from '../../components/common/Paged.vue'
 import type { Row } from '../../types/workspace'
 
 const props=defineProps<{item:Row}>()
@@ -11,6 +12,19 @@ const emit=defineEmits(['saved','close'])
 const store=useWorkspaceStore()
 const form=reactive<Row>(JSON.parse(JSON.stringify(props.item)))
 form.tiers ??= []
+const tools:Row=reactive({...form.extras?.tools})
+import ToolRates from '../../components/common/ToolRates.vue'
+const images=ref(Object.entries<number>(form.extras?.images??{}).map(([spec,price])=>({spec,price})))
+const writes=reactive<Row>({write:form.extras?.write,write_1h:form.extras?.write_1h})
+const history=ref<Row[]>()
+async function versions(){
+  try {history.value=(await api.get('/prices/versions',{params:{model:form.model}})).data} catch(error){store.fail(error)}
+}
+async function restore(id:string){
+  if(!confirm('用该快照覆盖当前定价？会生成新的手动价格版本。'))return
+  busy.value=true
+  try{await api.post(`/prices/rollback/${id}`);emit('saved')}catch(error){store.fail(error)}finally{busy.value=false}
+}
 const presets=[
   ['按用量','tier("base", p * 2.5 + c * 15 + cr * 0.25)'],
   ['长上下文','len <= 128000\n  ? tier("standard", p * 2 + c * 8 + cr * 0.2)\n  : tier("long", p * 4 + c * 16 + cr * 0.4)'],
@@ -38,6 +52,12 @@ async function save(){
   busy.value=true
   try{
     const payload:Row=mode.value==='expression'?{model:form.model,expression:expression.value}:{...form,expression:null}
+    payload.extras={tools:Object.fromEntries(Object.entries(tools).filter(([,value])=>value!==''))}
+    if(mode.value==='simple'){
+      if(new Set(images.value.map(row=>row.spec)).size!==images.value.length)return store.notify('图片规格重复')
+      payload.extras.images=Object.fromEntries(images.value.map(row=>[row.spec,row.price]))
+      for(const field of ['write','write_1h'])if(writes[field]!=='')payload.extras[field]=writes[field]
+    }
     for(const field of ['image_input_price','per_image','cached_price']) if(payload[field]==='')payload[field]=null
     await api.post('/prices',payload)
     store.notify('已保存模型定价')
@@ -68,6 +88,10 @@ async function save(){
           <label>缓存命中单价（美元 / 百万 tokens）<input type="number" step="0.00000001" min="0" placeholder="留空沿用输入单价" v-model.number="form.cached_price"></label>
           <label>图片输入单价（美元 / 百万 tokens）<input type="number" step="0.00000001" min="0" placeholder="留空沿用输入单价" v-model.number="form.image_input_price"></label>
           <label>生图固定单价（美元 / 张）<input type="number" step="0.00000001" min="0" placeholder="留空按 tokens 计费" v-model.number="form.per_image"><small>填写后，图片生成和编辑仅按返回张数计费。无 usage 的上游建议填写。</small></label>
+          <div class="row"><label>缓存写入 / 百万<input type="number" step="any" min="0" v-model.number="writes.write" placeholder="沿用输入价"></label><label>1 小时写入 / 百万<input type="number" step="any" min="0" v-model.number="writes.write_1h" placeholder="沿用写入价"></label></div>
+          <div class="row"><b>画幅与质量 · 美元 / 张</b><div class="grow"/><button type="button" @click="images.push({spec:'',price:0})">添加规格</button></div>
+          <small>按 size:quality 匹配，例如 1024x1024:high、1024x1024:* 或 *:low。未指定参数用 auto。</small>
+          <div class="row" v-for="(row,index) in images" :key="index"><input required v-model.trim="row.spec" aria-label="图片规格" placeholder="1024x1024:high"><input aria-label="规格单价" type="number" required min="0" step="any" v-model.number="row.price"><button class="icon" type="button" @click="images.splice(index,1)"><X/></button></div>
           <div class="row"><b>输入长度阶梯</b><div class="grow"></div><button type="button" @click="form.tiers.push({threshold:(form.tiers.at(-1)?.threshold||0)+128000,factor:2})">添加阶梯</button></div>
           <small>按输入 tokens 选择达到的最高一档，倍率作用于整次 Token 费用，不影响按张计费。</small>
           <div class="row" v-for="(rule,index) in form.tiers" :key="index">
@@ -77,9 +101,14 @@ async function save(){
           </div>
         </template>
       </section>
+      <section class="form-section"><h3>工具单价 · 美元 / 千次</h3><small>未配置的工具继承全局价，填 0 免费。另计渠道倍率。表达式试算不含工具费。</small>
+        <ToolRates :prices="tools" :disabled="busy"/>
+      </section>
       <div class="row"><button class="primary" :disabled="busy || (mode==='expression'&&!expression.trim())">保存定价</button><button type="button" @click="emit('close')">取消</button></div>
     </div>
     <div class="side-info">
+      <button type="button" @click="versions">查看历史版本</button>
+      <template v-if="history"><small v-if="!history.length">尚无价格记录</small><Paged v-else :items="history" v-slot="{items}"><details v-for="row in items" :key="row.revision"><summary>{{new Date(row.recorded_at).toLocaleString()}} · {{row.snapshot.source}}</summary><pre>{{JSON.stringify(row.snapshot,null,2)}}</pre><button type="button" :disabled="busy||row.revision===form.revision" @click="restore(row.revision)">{{row.revision===form.revision?'当前版本':'回滚到此版本'}}</button></details></Paged></template>
       <section v-if="mode==='expression'" class="form-section">
         <h3><Calculator/>费用试算</h3>
         <div class="row"><label>总输入<input form="price-preview" min="0" type="number" v-model.number="tokens.p"></label><label>总输出<input form="price-preview" min="0" type="number" v-model.number="tokens.c"></label></div>
@@ -95,6 +124,7 @@ async function save(){
   <form id="price-preview" @submit.prevent="simulate"></form>
 </template>
 <style scoped>
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .modes{gap:0;border-bottom:1px solid var(--line)}
 .modes button{border:0;border-radius:0;border-bottom:2px solid transparent;color:var(--sub)}
 .modes button[aria-pressed=true]{border-color:var(--accent);color:var(--ink);font-weight:600}

@@ -216,6 +216,7 @@ async fn prepare_inner(
         ["max_output_tokens", "max_completion_tokens", "max_tokens"]
             .iter()
             .find_map(|field| body[field].as_i64())
+            .or_else(|| body["generationConfig"]["maxOutputTokens"].as_i64())
             .unwrap_or(opts["default_output"].as_i64().ok_or(INTERNAL)?)
             .clamp(1, 10000000)
             * images
@@ -287,6 +288,20 @@ async fn prepare_inner(
         })
         .transpose()?;
     let routed = route.model_mapping[canonical].as_str().unwrap_or(canonical);
+    let variant = kind.starts_with("images/").then(|| {
+        format!(
+            "{}:{}",
+            body["size"].as_str().unwrap_or("auto"),
+            body["quality"].as_str().unwrap_or("auto")
+        )
+    });
+    if variant
+        .as_ref()
+        .is_some_and(|value| value.len() > 100 || value.contains('\0'))
+    {
+        return Err(bad("图片规格无效"));
+    }
+    let tools = super::usage::declared_tools(&body);
     let body = if routed == model {
         raw
     } else if let Some(form) = multipart {
@@ -299,7 +314,7 @@ async fn prepare_inner(
         .query_one(sql(
             "SELECT CASE WHEN EXISTS(SELECT 1 FROM projects WHERE id=$2 AND enabled FOR SHARE)
              THEN reserve_request($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,
-         $15::text::numeric) END",
+         $15::text::numeric,$16,$17) END",
             vec![
                 user.user_id.into(),
                 user.project_id.into(),
@@ -316,6 +331,8 @@ async fn prepare_inner(
                 user.actor.into(),
                 route.expression.clone().into(),
                 quote.map(|q| q.0.to_string()).into(),
+                variant.into(),
+                json!(tools).into(),
             ],
         ))
         .await?

@@ -173,14 +173,28 @@ impl Probe {
             }
             let _ = socket.close(None).await;
         } else {
-            let mut response = app
-                .http
-                .post(format!("{base}/v1/{}", self.protocol))
-                .bearer_auth(secret)
-                .json(&self.body)
-                .send()
-                .await
-                .map_err(|_| "连接失败")?;
+            let request = if matches!(self.protocol.as_str(), "gemini" | "messages") {
+                let mut headers = axum::http::HeaderMap::new();
+                let (url, body) = super::gateway::native_request(
+                    base,
+                    &self.protocol,
+                    self.body.to_string().into(),
+                    &mut headers,
+                    &secret,
+                )
+                .map_err(|_| "协议参数无效")?;
+                app.http
+                    .post(url)
+                    .headers(headers)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(body)
+            } else {
+                app.http
+                    .post(format!("{base}/v1/{}", self.protocol))
+                    .bearer_auth(secret)
+                    .json(&self.body)
+            };
+            let mut response = request.send().await.map_err(|_| "连接失败")?;
             if !response.status().is_success() {
                 return Err(format!("HTTP {}", response.status().as_u16()));
             }
@@ -214,6 +228,8 @@ impl Probe {
                 let nonempty = |key: &str| data[key].as_array().is_some_and(|a| !a.is_empty());
                 let valid = match self.protocol.as_str() {
                     "chat/completions" => nonempty("choices"),
+                    "messages" => nonempty("content"),
+                    "gemini" => nonempty("candidates"),
                     "responses" => nonempty("output") || data["output_text"].is_string(),
                     "rerank" => nonempty("results") || nonempty("data"),
                     _ => nonempty("data"),

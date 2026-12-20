@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import PriceBreakdown from '../components/common/PriceBreakdown.vue'
 import Paged from '../components/common/Paged.vue'
 import {computed,onMounted,onUnmounted,ref,watch,reactive} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {Search,Copy,ArrowLeft,RefreshCw} from 'lucide-vue-next'
+import {Search,Copy,ChevronRight,ArrowLeft,RefreshCw} from 'lucide-vue-next'
 import { api } from '../api/client'
 import { useWorkspaceStore } from '../stores/workspace'
 import { money } from '../utils/format'
@@ -15,8 +16,9 @@ const search=ref(''),protocol=ref(''),source=ref('')
 const channels=computed(()=>{
   const counts=new Map<string,number>()
   for(const entry of catalog.value) counts.set(entry.channel_id,(counts.get(entry.channel_id)??0)+1)
-  return store.channels.filter(entry=>entry.enabled).map(entry=>({id:entry.id,name:entry.name,count:counts.get(entry.id)??0}))
+  return store.channels.filter(entry=>entry.enabled).map(entry=>({id:entry.id,name:entry.name,description:entry.description,count:counts.get(entry.id)??0}))
 })
+const description=(id:string)=>channels.value.find(entry=>entry.id===id)?.description
 const channel=computed(()=>channels.value.find(entry=>entry.id===route.query.channel)?.id
   ?? channels.value.find(entry=>entry.count)?.id ?? channels.value[0]?.id)
 function switchChannel(id:string){
@@ -26,7 +28,9 @@ function switchChannel(id:string){
 const model=computed(()=>String(route.query.model||''))
 const selected=computed(()=>catalog.value.find(m=>model.value===m.model&&m.channel_id===route.query.channel))
 const updated=ref(0),loading=ref(false),error=ref(false)
-const tokens=reactive({p:1000,c:250,cr:0,img:0,image_count:1})
+const tokens=reactive({p:1000,c:250,cr:0,img:0,image_count:1,cc:0,cc1h:0})
+const tools=ref<Record<string,number>>({}),variant=ref('auto:auto')
+watch(model,()=>{tools.value={};variant.value='auto:auto'})
 const cost=ref<Row>()
 const calcProtocol=ref('')
 const matching=(r:Row)=>!protocol.value||r.protocol===protocol.value
@@ -77,11 +81,11 @@ watch([model,source],()=>{samples.value=[];upstreams.value=[];load()})
 watch([()=>selected.value?.channel_id,model,protocol,()=>selected.value?.protocols.join(',')],()=>{
   if(selected.value)calcProtocol.value=protocol.value||selected.value.protocols[0]
 })
-watch([tokens,calcProtocol,()=>selected.value?.channel_id,model,()=>selected.value?.expression],()=>{trial++;cost.value=undefined})
+watch([tokens,()=>JSON.stringify(tools.value),variant,calcProtocol,()=>selected.value?.channel_id,model,()=>selected.value?.expression],()=>{trial++;cost.value=undefined})
 async function calculate(){
   const ticket=++trial
   try{
-    const res=await api.post('/catalog/estimate',{channel_id:selected.value?.channel_id,model:model.value,protocol:calcProtocol.value,tokens})
+    const res=await api.post('/catalog/estimate',{channel_id:selected.value?.channel_id,model:model.value,protocol:calcProtocol.value,tokens,variant:variant.value,tools:Object.fromEntries(Object.entries(tools.value).filter(([,count])=>count))})
     if(ticket===trial)cost.value=res.data
   }catch(e){store.fail(e)}
 }
@@ -101,11 +105,12 @@ onUnmounted(()=>{version++;clearInterval(timer)})
       {{entry.name}}<span>{{entry.count}}</span>
     </button>
   </nav>
+  <p v-if="description(channel)" class="channel-description">{{description(channel)}}</p>
   <div class="row tools">
     <template v-if="!model">
       <div class="field search"><Search/><input type="search" v-model.trim="search" placeholder="搜索模型名称"></div>
     </template>
-    <select v-else-if="selected" aria-label="切换渠道" :value="selected.channel_id" @change="open(visible.find(m=>m.channel_id===($event.target as HTMLSelectElement).value)!)"><option v-for="m in visible" :key="m.channel_id" :value="m.channel_id">{{m.channel}}</option></select>
+    <select v-else-if="selected" aria-label="切换渠道" :value="selected.channel_id" @change="open(visible.find(m=>m.channel_id===($event.target as HTMLSelectElement).value)!)"><option v-for="m in visible" :key="m.channel_id" :value="m.channel_id">{{[m.channel,description(m.channel_id)].filter(Boolean).join(' · ')}}</option></select>
     <select v-model="protocol" aria-label="筛选协议"><option value="">全部协议</option><option v-for="p in new Set([...modes,...(protocol?[protocol]:[])])" :key="p">{{p}}</option></select>
     <select v-model="source" aria-label="监控来源"><option value="">全部来源</option><option value="passive">真实请求</option><option value="active">主动探测</option></select>
   </div>
@@ -119,21 +124,20 @@ onUnmounted(()=>{version++;clearInterval(timer)})
         <h3>模型能力</h3>
         <p>{{selected.capabilities.join(' · ')||'未标注扩展能力'}}</p>
         <small>扩展能力仅展示该渠道所有可用上游共同标注的项目。</small>
-        <h3>计价规则 · 渠道倍率 × {{selected.multiplier}}</h3>
-        <pre v-if="selected.expression">{{selected.expression}}</pre>
-        <template v-else>
-          <p>基础单价 / 百万 tokens</p>
-          <p>输入 {{money(selected.input_price)}}　缓存 {{money(selected.cached_price??selected.input_price)}}　输出 {{money(selected.output_price)}}　图片输入 {{money(selected.image_input_price??selected.input_price)}}</p>
-          <p v-if="selected.per_image!=null">生图按张 {{money(selected.per_image)}}</p>
-          <p v-for="tier in selected.tiers" :key="tier.threshold">输入 ≥ {{tier.threshold}} tokens　× {{tier.factor}}</p>
-        </template>
+        <h3>计价规则 · 已含渠道倍率 × {{selected.multiplier}}</h3>
+        <PriceBreakdown :item="selected"/>
+        <p v-for="tier in selected.tiers" :key="tier.threshold">输入 ≥ {{tier.threshold}} tokens　× {{tier.factor}}</p>
+        <p v-for="(price,name) in selected.extras?.tools" :key="name">{{name}} · {{money(Number(price)*selected.multiplier)}} / 千次</p>
+        <p v-for="(price,name) in selected.extras?.images" :key="name">{{name}} · {{money(Number(price)*selected.multiplier)}} / 张</p>
       </div>
       <form class="estimate" @submit.prevent="calculate">
         <h3>费用试算</h3>
         <select aria-label="试算协议" v-model="calcProtocol"><option v-for="mode in protocols(selected)" :key="mode">{{mode}}</option></select>
         <div class="row"><label>总输入<input type="number" required min="0" v-model.number="tokens.p"></label><label>总输出<input type="number" required min="0" v-model.number="tokens.c"></label></div>
         <div class="row"><label>缓存命中<input type="number" required min="0" :max="tokens.p" v-model.number="tokens.cr"></label><label>图片输入<input type="number" required min="0" :max="tokens.p" v-model.number="tokens.img"></label></div>
-        <label v-if="calcProtocol.startsWith('images/')">图片张数<input type="number" min="1" required v-model.number="tokens.image_count"></label>
+        <div class="row"><label>普通写入<input type="number" required min="0" v-model.number="tokens.cc"></label><label>1h 写入<input type="number" required min="0" v-model.number="tokens.cc1h"></label></div>
+        <label v-for="name in Object.keys(selected.extras?.tools||{})" :key="name">{{name}} 次数<input type="number" min="0" placeholder="0" v-model.number="tools[name]"></label>
+        <div class="row" v-if="calcProtocol.startsWith('images/')"><label>图片张数<input type="number" min="1" required v-model.number="tokens.image_count"></label><label>画幅:质量<input required v-model.trim="variant"></label></div>
         <div class="row"><button>试算费用</button><b v-if="cost">{{money(cost.usd)}} {{cost.tier}}</b></div>
         <small>已含渠道倍率。按当前时刻和空请求参数估算，未填细项按 0 计算。</small>
       </form>
@@ -144,13 +148,16 @@ onUnmounted(()=>{version++;clearInterval(timer)})
   <div class="scroll"><table>
     <thead><tr><th>{{model?'渠道':'模型'}}</th><th>24h 状态</th><th>可用率</th><th>平均首字</th><th>平均耗时</th><th>输出速度</th><th>输入 / 缓存 / 输出</th><th>生图 / 张</th></tr></thead>
     <tbody><tr v-for="r in items" :key="r.item.channel_id+r.item.model" :class="{active:selected===r.item}">
-      <td><button class="link" @click="open(r.item)">{{model?r.item.channel:r.item.model}}</button>
+      <td><button class="link model-link" title="查看详情" :aria-label="(model?r.item.channel:r.item.model)+' 查看详情'" @click="open(r.item)">
+          {{model?r.item.channel:r.item.model}}
+          <ChevronRight class="detail-hint" aria-hidden="true" :size="15"/>
+        </button>
         <button v-if="!model" class="icon" title="复制模型名称" @click="store.copy(r.item.model)"><Copy/></button>
         <small v-if="model">× {{r.item.multiplier}}</small>
       </td>
       <td><span class="health" :class="r.state">{{r.status}}</span><small>{{r.n}} 个样本</small></td>
       <td>{{r.percent}}</td><td>{{ms(r.first)}}</td><td>{{ms(r.latency)}}</td><td>{{r.speed==null?'—':r.speed+' t/s'}}</td>
-      <td v-if="r.item.expression" colspan="2"><details class="price-rule"><summary>计价表达式 × {{r.item.multiplier}}</summary><code>{{r.item.expression}}</code></details></td>
+      <td v-if="r.item.expression" colspan="2"><PriceBreakdown compact :item="r.item"/></td>
       <template v-else><td>{{[r.item.input_price,r.item.cached_price??r.item.input_price,r.item.output_price].map(v=>money(v*r.item.multiplier)).join(' / ')}}<small>图片输入 {{money((r.item.image_input_price??r.item.input_price)*r.item.multiplier)}}</small></td>
       <td>{{r.item.per_image==null?'—':money(r.item.per_image*r.item.multiplier)}}</td></template>
     </tr></tbody>
@@ -169,6 +176,11 @@ onUnmounted(()=>{version++;clearInterval(timer)})
   <p class="notes">每 30 秒更新最近 24 小时的样本。成功率 ≥ 99% 为正常，90% 至 99% 为波动，低于 90% 为异常。首字仅统计流式响应，速度按实报输出 tokens / 成功请求总耗时计算。表中单价已含渠道倍率，按每百万 tokens 计。</p>
 </template>
 <style scoped>
+.model-link,.model-link:hover{color:var(--ink);gap:4px;vertical-align:middle;min-height:32px}
+.detail-hint{color:var(--sub)}
+.model-link:is(:hover,:focus-visible) .detail-hint{color:var(--ink)}
+.channel-description{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--sub);margin:0 0 16px}
+.tools select{max-width:100%}
 .channels{display:flex;gap:18px;overflow-x:auto;border-bottom:1px solid var(--line);margin-bottom:20px}
 .channels button{background:none;border:0;border-radius:0;box-shadow:none;border-bottom:2px solid transparent;color:var(--sub);padding:10px 4px;flex:none}
 .channels button[aria-pressed=true]{color:var(--accent);border-color:currentColor}
@@ -178,8 +190,7 @@ h1{overflow-wrap:anywhere}h3{margin:24px 0 12px}
 .info{margin:24px 0}.info p,.info small{overflow-wrap:anywhere}
 .estimate{display:grid;gap:14px;background:var(--wash);padding:20px;border-radius:8px}
 .estimate h3,.info h3:first-child{margin:0 0 8px}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--wash);padding:14px}
 .notes{font-size:12px;margin-top:20px}
 .active{background:var(--wash)}
-td .icon{padding:3px;margin-left:6px}
+td .icon{padding:3px;margin-left:6px;vertical-align:middle}
 </style>

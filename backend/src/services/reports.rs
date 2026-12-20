@@ -28,7 +28,24 @@ async fn overview(app: &App, days: u32) -> Result {
         FROM usage_logs l JOIN upstreams s ON l.upstream_id=s.id LEFT JOIN money_events r ON r.reference=l.id AND r.kind='refund'
         WHERE l.created_at>now()-$1::bigint*interval '24 hours' AND status IN ('completed','incomplete','interrupted') GROUP BY s.id,l.billable_model ORDER BY revenue DESC",values).await?;
     let circuits=list(&app.db,"SELECT s.name,model,failures,retry_at,trial FROM circuits JOIN upstreams s ON s.id=upstream_id WHERE retry_at IS NOT NULL ORDER BY retry_at DESC",vec![]).await?;
-    Ok(json!({"totals":totals,"breakdown":breakdown,"circuits":circuits}))
+    let step = match days {
+        1 => 300_i64,
+        2..=7 => 3600,
+        _ => 21600,
+    };
+    let series=list(&app.db,"WITH buckets AS (
+        SELECT floor(extract(epoch FROM now()-l.created_at)/$1::bigint)::int age,
+          count(*) requests,count(*) FILTER(WHERE status IN ('error','expired','interrupted','incomplete','rejected')) failures,
+          sum(input_tokens+output_tokens) tokens,sum(cost-coalesce(r.amount,0)) revenue
+        FROM usage_logs l LEFT JOIN money_events r ON r.reference=l.id AND r.kind='refund'
+        WHERE l.created_at>now()-$2::bigint*interval '1 day' GROUP BY 1)
+        SELECT now()-(age+1)*$1*interval '1 second' stamp,coalesce(requests,0) requests,
+          coalesce(failures,0) failures,coalesce(tokens,0) tokens,coalesce(revenue,0) revenue
+        FROM generate_series(0,($2*86400/$1)::int-1) age LEFT JOIN buckets USING(age) ORDER BY age DESC",
+        vec![step.into(),i64::from(days.clamp(1,365)).into()]).await?;
+    Ok(
+        json!({"totals":totals,"breakdown":breakdown,"circuits":circuits,"series":series,"step":step}),
+    )
 }
 
 async fn controls(app: &App) -> Result {

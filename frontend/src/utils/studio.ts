@@ -3,7 +3,7 @@ import type { Row } from '../types/workspace'
 export type Picture={url:string;name:string}
 export type Answer={model:string;text:string;images:Picture[];error:string;tokens?:number;seconds?:string}
 export type Turn={prompt:string;images:Picture[];answers:Answer[];chosen:number;markdown:boolean}
-export const endpoints={embeddings:'embeddings',rerank:'rerank',responses:'responses',chat:'chat/completions',generate:'images/generations',edit:'images/edits'}
+export const endpoints={embeddings:'embeddings',rerank:'rerank',responses:'responses',chat:'chat/completions',generate:'images/generations',edit:'images/edits',messages:'messages',gemini:'gemini'}
 export type Mode=keyof typeof endpoints
 export function userContent(prompt:string,images:Picture[],chat:boolean){
   if(!images.length)return prompt

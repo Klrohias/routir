@@ -7,6 +7,7 @@ mod m20261218_000004_operations;
 mod m20261218_000005_key_creators;
 mod m20261218_000006_agreements;
 mod m20261218_000007_turnstile;
+mod m20261220_000008_pricing;
 
 pub struct Migrator;
 
@@ -21,6 +22,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261218_000005_key_creators::Migration),
             Box::new(m20261218_000006_agreements::Migration),
             Box::new(m20261218_000007_turnstile::Migration),
+            Box::new(m20261220_000008_pricing::Migration),
         ]
     }
 }

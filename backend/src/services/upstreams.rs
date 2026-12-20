@@ -63,12 +63,28 @@ pub(crate) async fn discover(app: App, headers: HeaderMap, input: Connection) ->
     )
     .await?;
     let root = base.as_str().trim_end_matches('/');
-    let root = root.strip_suffix("/v1").unwrap_or(root);
-    let failed = || bad("无法拉取模型，请检查上游地址、密钥和 /v1/models 接口");
-    let mut response = app
-        .http
-        .get(format!("{root}/v1/models"))
-        .bearer_auth(app.open(&key, b"upstream")?)
+    let root = root
+        .strip_suffix("/v1")
+        .or_else(|| root.strip_suffix("/v1beta"))
+        .unwrap_or(root);
+    let failed = || bad("无法拉取模型，请检查上游地址、协议与密钥");
+    let secret = app.open(&key, b"upstream")?;
+    let request = match input.protocol.as_deref() {
+        Some("messages") => app
+            .http
+            .get(format!("{root}/v1/models?limit=1000"))
+            .header("x-api-key", secret)
+            .header("anthropic-version", "2023-06-01"),
+        Some("gemini") => app
+            .http
+            .get(format!("{root}/v1beta/models?pageSize=1000"))
+            .header("x-goog-api-key", secret),
+        _ => app
+            .http
+            .get(format!("{root}/v1/models"))
+            .bearer_auth(secret),
+    };
+    let mut response = request
         .timeout(Duration::from_secs(20))
         .send()
         .await
@@ -84,11 +100,17 @@ pub(crate) async fn discover(app: App, headers: HeaderMap, input: Connection) ->
         bytes.extend_from_slice(&chunk);
     }
     let body: Data = serde_json::from_slice(&bytes).map_err(|_| failed())?;
-    let ids: std::collections::BTreeSet<_> = body["data"]
+    let ids: std::collections::BTreeSet<_> = body
+        .get("data")
+        .unwrap_or(&body["models"])
         .as_array()
         .ok_or_else(failed)?
         .iter()
-        .filter_map(|entry| entry["id"].as_str())
+        .filter_map(|entry| {
+            entry["id"]
+                .as_str()
+                .or_else(|| entry["name"].as_str()?.strip_prefix("models/"))
+        })
         .map(str::trim)
         .filter(|id| !id.is_empty() && id.len() <= 255)
         .collect();

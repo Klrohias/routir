@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PriceBreakdown from '../../components/common/PriceBreakdown.vue'
 import {onMounted,ref} from 'vue'
 import {Search,RefreshCw,ChevronDown} from 'lucide-vue-next'
 import { api } from '../../api/client'
@@ -56,7 +57,11 @@ onMounted(()=>load())
         <template v-else-if="!row.amount">
           <p>{{row.actor?'实验室 · '+row.actor:'API 调用'}}　{{row.model}} → {{row.billable_model}} → {{row.routed_model}}　HTTP {{row.http_status||'—'}}　首字 {{row.first_token_ms??'—'}} ms</p>
           <p>预冻结 {{money(row.reserved)}}　{{row.finished_at?'实扣 '+money(row.cost):'待结算'}}　未扣差额 {{money(row.shortfall)}}　{{row.estimated?'估算用量':'上游用量'}}</p>
-          <div v-if="row.expression" class="price-rule"><p>命中档位 {{row.matched_tier || '—'}}　渠道 ×{{row.multiplier}}</p><code>{{row.expression}}</code></div>
+          <p v-if="row.price_revision">定价版本 {{row.price_revision}}　{{row.image_variant}}</p>
+          <p v-if="row.cache_written">缓存写入 {{row.cache_written}} tokens（含 1 小时 {{row.cache_written_1h}}）</p>
+          <p v-for="(count,name) in row.tool_calls" :key="name">{{name}} · {{count}} 次 · {{money(row.extras?.tools?.[name]??0)}} / 千次</p>
+          <p v-if="row.tool_cost">工具应收 {{money(row.tool_cost)}}（已计入总费用）</p>
+          <div v-if="row.expression" class="price-rule"><p>命中档位 {{row.matched_tier || '—'}}　已含渠道倍率 ×{{row.multiplier}}</p><PriceBreakdown :item="row"/></div>
           <p v-else-if="row.per_image!=null">输出 {{row.image_count}} 张 × {{money(row.per_image)}} × 渠道倍率 {{row.multiplier}}</p>
           <p v-else>每百万 tokens　输入 {{money(row.input_price)}}　缓存 {{money(row.cached_price??row.input_price)}}　图片输入 {{money(row.image_input_price??row.input_price)}}（{{row.image_tokens}} tokens）　输出 {{money(row.output_price)}}　阶梯 ×{{row.tier_factor}}　渠道 ×{{row.multiplier}}</p>
         </template>

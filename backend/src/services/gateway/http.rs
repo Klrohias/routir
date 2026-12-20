@@ -12,6 +12,49 @@ use super::{
 use crate::entities::gateway::Identity;
 use futures_util::StreamExt;
 
+pub(crate) fn native_request(
+    base: &str,
+    protocol: &str,
+    mut body: Bytes,
+    headers: &mut HeaderMap,
+    secret: &str,
+) -> Result<(String, Bytes)> {
+    let mut key = HeaderValue::from_str(secret).map_err(|_| UNAVAILABLE)?;
+    key.set_sensitive(true);
+    headers.remove(header::AUTHORIZATION);
+    let base = base
+        .strip_suffix("/v1beta")
+        .or_else(|| base.strip_suffix("/v1"))
+        .unwrap_or(base);
+    if protocol == "messages" {
+        headers.insert("x-api-key", key);
+        headers
+            .entry("anthropic-version")
+            .or_insert(HeaderValue::from_static("2023-06-01"));
+        return Ok((format!("{base}/v1/messages"), body));
+    }
+    headers.insert("x-goog-api-key", key);
+    let mut data: serde_json::Value = serde_json::from_slice(&body).map_err(|_| UNAVAILABLE)?;
+    let fields = data.as_object_mut().ok_or(UNAVAILABLE)?;
+    let model = fields.remove("model").ok_or(UNAVAILABLE)?;
+    let model = model.as_str().ok_or(UNAVAILABLE)?;
+    let model = model.strip_prefix("models/").unwrap_or(model);
+    if model.is_empty()
+        || !model
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+    {
+        return Err(UNAVAILABLE);
+    }
+    let method = if fields.remove("stream") == Some(serde_json::Value::Bool(true)) {
+        "streamGenerateContent?alt=sse"
+    } else {
+        "generateContent"
+    };
+    body = data.to_string().into();
+    Ok((format!("{base}/v1beta/models/{model}:{method}"), body))
+}
+
 pub(crate) async fn forward(
     app: &App,
     user: Identity,
@@ -37,11 +80,22 @@ pub(crate) async fn forward(
         forwarded
             .entry(header::CONTENT_TYPE)
             .or_insert(HeaderValue::from_static("application/json"));
+        let (url, payload) = if matches!(protocol, "gemini" | "messages") {
+            native_request(
+                &route.api_base,
+                protocol,
+                body,
+                &mut forwarded,
+                &app.open(&route.api_key, b"upstream")?,
+            )?
+        } else {
+            (route.url(protocol, query), body)
+        };
         let result = app
             .http
-            .post(route.url(protocol, query))
+            .post(url)
             .headers(forwarded)
-            .body(body)
+            .body(payload)
             .send()
             .await;
         match result {

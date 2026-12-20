@@ -57,7 +57,7 @@ impl Meter {
             .ok()
         });
         sql(
-            "SELECT settle_request($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::text::numeric,$12)",
+            "SELECT settle_request($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::text::numeric,$12,$13,$14,$15)",
             vec![
                 self.id.into(),
                 status.into(),
@@ -71,6 +71,9 @@ impl Meter {
                 self.http_status.into(),
                 quote.as_ref().map(|q| q.0.to_string()).into(),
                 quote.map(|q| q.1).into(),
+                serde_json::json!(usage.tools).into(),
+                usage.details.cc.saturating_add(usage.details.cc1h).saturating_add(usage.details.cc12h).into(),
+                usage.details.cc1h.into(),
             ],
         )
     }

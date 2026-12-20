@@ -21,6 +21,10 @@ use crate::{
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/v1/chat/completions", post(proxy))
+        .route("/v1/messages", post(proxy))
+        .route("/v1beta/models/:operation", post(gemini))
+        .route("/v1beta/models", get(gemini_models))
+        .route("/v1/models/:operation", post(gemini))
         .route("/v1/responses", post(proxy).get(upgrade))
         .route("/v1/images/generations", post(proxy))
         .route("/v1/images/edits", post(proxy))
@@ -35,10 +39,19 @@ pub fn routes() -> Router<App> {
 async fn models(
     State(app): State<App>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
+    mut headers: HeaderMap,
 ) -> Result<Json<Data>> {
+    let anthropic = headers.contains_key("x-api-key") || headers.contains_key("anthropic-version");
+    native_auth(&mut headers, "x-api-key", None)?;
     let user = identity(&app, &headers, peer).await?;
     let entries = project_catalog(&app, user.project_id, user.key_id).await?;
+    if anthropic {
+        let data:Vec<_>=entries.as_array().ok_or(INTERNAL)?.iter().filter(|item|supports(item,"messages"))
+            .map(|item|json!({"id":item["model"],"display_name":item["model"],"type":"model","created_at":"1970-01-01T00:00:00Z"})).collect();
+        return Ok(Json(
+            json!({"data":data,"has_more":false,"first_id":data.first().map(|row|&row["id"]),"last_id":data.last().map(|row|&row["id"])}),
+        ));
+    }
     let data: Vec<_> = entries
         .as_array()
         .ok_or(INTERNAL)?
@@ -48,13 +61,36 @@ async fn models(
     Ok(Json(json!({"object":"list","data":data})))
 }
 
+fn supports(item: &Data, protocol: &str) -> bool {
+    item["protocols"]
+        .as_array()
+        .is_some_and(|items| items.iter().any(|value| value == protocol))
+}
+
+async fn gemini_models(
+    State(app): State<App>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+    mut headers: HeaderMap,
+) -> Result<Json<Data>> {
+    native_auth(&mut headers, "x-goog-api-key", params.get("key").cloned())?;
+    let user = identity(&app, &headers, peer).await?;
+    let entries = project_catalog(&app, user.project_id, user.key_id).await?;
+    let models:Vec<_>=entries.as_array().ok_or(INTERNAL)?.iter().filter(|item|supports(item,"gemini"))
+        .map(|item|json!({"name":format!("models/{}",item["model"].as_str().unwrap_or_default()),"displayName":item["model"],"supportedGenerationMethods":["generateContent","streamGenerateContent"]})).collect();
+    Ok(Json(json!({"models":models})))
+}
+
 async fn proxy(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     State(app): State<App>,
     OriginalUri(uri): OriginalUri,
-    headers: HeaderMap,
+    mut headers: HeaderMap,
     raw: Bytes,
 ) -> Result<Response> {
+    if uri.path() == "/v1/messages" {
+        native_auth(&mut headers, "x-api-key", None)?;
+    }
     let user = identity(&app, &headers, peer).await?;
     forward(
         &app,
@@ -62,7 +98,58 @@ async fn proxy(
         &headers,
         raw,
         uri.path().trim_start_matches("/v1/"),
-        uri.query(),
+        if uri.path() == "/v1/messages" {
+            None
+        } else {
+            uri.query()
+        },
+    )
+    .await
+}
+
+fn native_auth(headers: &mut HeaderMap, field: &'static str, query: Option<String>) -> Result<()> {
+    let key = headers.remove(field);
+    if let Some(value) = key
+        .as_ref()
+        .and_then(|value| value.to_str().ok())
+        .or(query.as_deref())
+    {
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {value}")
+                .parse()
+                .map_err(|_| crate::error::UNAUTHORIZED)?,
+        );
+    }
+    Ok(())
+}
+
+async fn gemini(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    State(app): State<App>,
+    Path(operation): Path<String>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+    mut headers: HeaderMap,
+    Json(mut body): Json<Data>,
+) -> Result<Response> {
+    let (model, method) = operation.rsplit_once(':').ok_or(MISSING)?;
+    if !matches!(method, "generateContent" | "streamGenerateContent") {
+        return Err(MISSING);
+    }
+    native_auth(&mut headers, "x-goog-api-key", params.get("key").cloned())?;
+    let user = identity(&app, &headers, peer).await?;
+    let object = body
+        .as_object_mut()
+        .ok_or(crate::error::bad("请求体必须是 JSON 对象"))?;
+    object.insert("model".into(), json!(model));
+    object.insert("stream".into(), json!(method == "streamGenerateContent"));
+    forward(
+        &app,
+        user,
+        &headers,
+        body.to_string().into(),
+        "gemini",
+        None,
     )
     .await
 }
@@ -87,6 +174,8 @@ async fn studio(
     let user = app.user(&headers).await?;
     let protocol = match mode.as_str() {
         "chat" => "chat/completions",
+        "messages" => "messages",
+        "gemini" => "gemini",
         "responses" => "responses",
         "generate" => "images/generations",
         "embeddings" => "embeddings",

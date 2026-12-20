@@ -18,7 +18,7 @@ const form = reactive({
   ...props.item,
   protocols:[...(props.item?.protocols || ['chat/completions','responses'])] as string[],
 })
-const protocols:Record<string,string>={embeddings:'Embeddings',rerank:'Rerank','chat/completions':'Chat Completions',responses:'Responses','images/generations':'图片生成','images/edits':'图片编辑'}
+const protocols:Record<string,string>={messages:'Anthropic Messages',gemini:'Gemini GenerateContent',embeddings:'Embeddings',rerank:'Rerank','chat/completions':'Chat Completions',responses:'Responses','images/generations':'图片生成','images/edits':'图片编辑'}
 const capabilities=['图片输入','音频输入','音频输出','结构化输出','工具调用','推理']
 type Model = {capabilities:string[];protocols:string[];name:string;target:string;mapped:boolean}
 const models = ref<Model[]>((props.item?.models || []).map((name:string) => {
@@ -59,7 +59,7 @@ async function pull(){
   const current=revision
   fetching.value=true
   try{
-    const {data}=await api.post<string[]>('/upstreams/models',{id:props.item?.id,api_base:form.api_base,api_key:form.api_key})
+    const {data}=await api.post<string[]>('/upstreams/models',{id:props.item?.id,api_base:form.api_base,api_key:form.api_key,protocol:form.protocols[0]})
     if(current!==revision)return
     remote.value=data
     query.value=''
@@ -106,7 +106,7 @@ async function save() {
         </section>
         <section class="panel form-section">
           <h3><GitFork/>路由策略</h3>
-          <label>所属渠道<select required v-model="form.channel_id"><option v-if="!form.channel_id" disabled value="">选择渠道</option><option v-for="entry in store.channels" :key="entry.id" :value="entry.id" :disabled="!entry.enabled">{{ entry.name }} · ×{{ entry.multiplier }}{{ entry.enabled ? '' : '（已停用）' }}</option></select></label>
+          <label>所属渠道<select required v-model="form.channel_id"><option v-if="!form.channel_id" disabled value="">选择渠道</option><option v-for="entry in store.channels" :key="entry.id" :value="entry.id" :disabled="!entry.enabled">{{ entry.name }} · ×{{ entry.multiplier }}{{entry.description?' · '+entry.description:''}}{{ entry.enabled ? '' : '（已停用）' }}</option></select></label>
           <RouterLink v-if="!store.channels.some(entry=>entry.enabled)" class="link" to="/channels">请先创建或启用渠道</RouterLink>
           <div class="row"><label>优先级<input required type="number" v-model.number="form.priority"></label><label>同级权重<input required type="number" min="1" v-model.number="form.weight"></label></div>
           <small>优先级越高越先使用；优先级相同时，按权重比例分配请求。</small>

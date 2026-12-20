@@ -6,7 +6,7 @@ Routir 是一个以项目为中心的 AI API 网关：每个项目可以绑定�
 
 - **后端**：Rust、Axum、Tokio、SeaORM Migration、PostgreSQL
 - **前端**：Vite、Vue 3、TypeScript、Vue Router、Pinia、Axios
-- **协议**：OpenAI Chat Completions、OpenAI Responses、Responses WebSocket、Images Generations / Edits、Embeddings、Rerank
+- **协议**：OpenAI Chat Completions、OpenAI Responses、Responses WebSocket、Anthropic Messages、Gemini GenerateContent、Images Generations / Edits、Embeddings、Rerank
 
 ## 本地启动
 
@@ -60,7 +60,7 @@ cargo build --release --locked
 
 推送匹配 `v*` 的 Git 标签（如 `v1.2.3`）时，GitHub Actions 自动构建镜像并发布到 `ghcr.io/<owner>/<repo>:v1.2.3`，同时更新 `:latest`。预发布标签也会更新 `:latest`。工作流使用仓库自带的 `GITHUB_TOKEN`，需要写入 GHCR 包的权限。
 
-从仓库根目录构建。前端构建、Rust 编译和最终运行镜像均基于 Alpine。Dockerfile 先构建 Vue 控制台，将产物复制到构建阶段的 `backend/console-dist/`，再用 musl 工具链编译 Rust，不使用宿主机的前端产物。运行前在当前终端设置容器可访问的 `DATABASE_URL`，注意容器内的 `127.0.0.1` 不指向宿主机。
+从仓库根目录构建。前端构建、Rust 编译和最终运行镜像均基于 Alpine。Dockerfile 先构建 Vue 控制台，将产物复制到构建阶段的 `backend/console-dist/`，再用 musl 工具链编译 Rust，不使用宿主机的前端产物。Rust 第三方依赖通过独立 Docker 层预编译，修改业务源码或前端资源时可复用。运行前在当前终端设置容器可访问的 `DATABASE_URL`，注意容器内的 `127.0.0.1` 不指向宿主机。
 
 ```sh
 docker build -t routir:local .
@@ -87,7 +87,7 @@ pnpm dev
 登录后进入项目列表。点击项目进入 `/projects/:id/overview`，侧栏切换为该项目的概览、密钥、实时观测和用量统计，点击「返回项目列表」恢复全局导航。上游新增、编辑分别使用 `/upstreams/new` 和 `/upstreams/:id`。
 
 1. 新建渠道，设置计费倍率。在上游管理中选择渠道、协议，填写 API 地址、密钥、对外模型列表。地址可以包含 `/v1`。支持从上游 `GET /v1/models` 拉取并选择性加入模型列表。映射单独指定对外模型名对应的上游模型。
-2. 在「模型定价」手动设置，或在「定价同步」拉取参考价格。同步只匹配 `models.dev` 中 OpenAI 的同名模型，不覆盖手动价格。映射的别名要按对外名称设置价格，未定价的模型拒绝调用。
+2. 在「模型定价」手动设置，或在「定价同步」选择 `models.dev`（依次匹配 OpenAI、Anthropic、Google）或 [New API · BaseLLM](https://basellm.github.io/llm-metadata/api/newapi/ratio_config-v1-base.json)（原始分档表达式）。按对外模型名精确匹配，预览差异后勾选应用，保留手动价格和工具单价。可在「最近同步」撤销所选批次。映射的别名要按对外名称设置价格，未定价的模型拒绝调用。
 3. 为付费调用生成兑换码，在余额与充值页面兑换。账户余额在所有项目间共享。
 4. 创建项目并绑定渠道，在 API 密钥页创建并保存一次性显示的完整密钥。每次请求先匹配模型和协议，再在最高优先级内按权重随机选择上游。
 5. 只有配置 SMTP 并开启注册邮箱验证后，用户才能在「个人设置 → 邮箱 → 修改」中用当前密码和新邮箱验证码自助换绑。仅开启密码找回不满足条件。其他情况请联系管理员。
@@ -156,10 +156,17 @@ len <= 128000
 
 ## 计费与限制
 
+### 价格版本与附加规则
+
+- 「模型定价 → 历史版本」可查看和恢复快照。回滚产生新手动版本，不改变历史及在途请求。`GET /api/prices/sync` 只预览，`POST /api/prices/sync` 提交预览返回的 `fingerprint`，差异变化时拒绝应用。「最近同步」可撤销批次；首次定价的模型恢复为未定价。若批内模型后来又修改或归档，整批撤销被拒绝。
+- 基础价 `extras.write`、`write_1h` 为普通、1 小时缓存写入美元 / 百万 tokens，未配置时依次回退到普通写入和输入单价。Anthropic 的输入总量包含独立上报的缓存读取、写入；表达式 `cc` 不重复包含 `cc1h`。
+- `extras.images` 按请求的 `size:quality` 配置美元 / 张，如 `1024x1024:high`。默认参数为 `auto`，优先级为精确匹配、`size:*`、`*:quality`、固定张价、Token 计费。支持 JSON 和 multipart 图片请求。
+- `extras.tools` 按工具名设置美元 / 千次，例如 `{"web_search":10,"get_weather":2.5}`。自定义函数按上游返回的名称精确匹配，区分大小写。模型未设置时继承全局价，两处均未设置则免费。预冻结按声明的工具预估，结算按上游返回的调用记录或计数计算，不重复累计流式事件和最终汇总。工具费叠加于基础价或表达式，乘渠道倍率，不乘 Token 阶梯。函数按模型发出的调用计次，不代表客户端实际执行成功。未返回可识别调用信息时不收工具费。Google 搜索按 `webSearchQueries` 条数或每次含查询的请求二选一。采购成本仍按原采购规则统计，不自动计入供应商工具附加费。
+
 - 每次请求先在 PostgreSQL 中锁定所有者账户，检查可用余额、项目 UTC 月预算、密钥累计上限。默认预算和密钥上限均为空，代表不限。可用余额为账户余额减去所有未结算冻结额。项目月度按发起时间归属，预算和限额包含历史用量。
 - 预冻结使用估算输入和请求指定的最大输出量。未设置输出上限时对话默认按 1024 tokens，图像默认按每张 4096 tokens，向量和重排按 0 输出。管理员可在线修改默认值和输出安全系数。按张计费直接按 n 冻结。冻结额不能保证覆盖所有上游实际成本。
 - 请求开始时快照单价、渠道倍率和阶梯规则。阶梯按实际输入 tokens（含缓存）匹配已达到的最高起点，整单 Token 费用乘以该档倍率。普通输入、缓存命中、图片输入、输出分别乘以每百万单价，再乘渠道和阶梯倍率，除以一百万。未指定缓存或图片输入价时沿用输入价。若缓存和图片统计重叠，优先计缓存，剩余图片 tokens 不超过未命中输入。按张价格不叠加阶梯。
-- 上游报告的 cached_tokens 从 prompt_tokens_details 或 input_tokens_details 获取。未改名时保留原始请求体，映射时仅改写顶层 model。业务请求头默认转发，过滤凭证、Cookie、来源和连接相关头，使用上游密钥。流式 Chat 客户端建议指定 `stream_options.include_usage=true`，实验室会自动设置。缺少用量时按文本字节估算，标记为 ≈。基础单价没有独立缓存写入价。
+- OpenAI 的 cached_tokens 从 prompt_tokens_details 或 input_tokens_details 获取。未改名时保留原始请求体，映射时仅改写顶层 model。业务请求头默认转发，过滤凭证、Cookie、来源和连接相关头，使用上游密钥。流式 Chat 客户端建议指定 `stream_options.include_usage=true`，实验室会自动设置。缺少用量时按文本字节估算，标记为 ≈。
 - 成功后按实际费用结算，差额释放。失败不扣款，断流按可观察用量处理。实际费用高于可扣额度时，仅扣至可用上限，差额记为 shortfall，平台自行承担。每 2 分钟更新活跃请求心跳，每分钟扫描超过 15 分钟无心跳的冻结，超时释放并标记 expired，不自动追扣上游损失。
 - 账户流水汇总自己承担的调用、余额调整和兑换充值。项目流水对该项目的成员可见。通过鉴权后被网关拒绝的请求记录为 rejected。未通过身份认证或在请求体大小检查阶段被拦截的流量不会写入项目流水。成功转发的 HTTP 响应会带 X-Routir-Request-Id。
 - WebSocket 每条连接固定一个上游，支持顺序多轮。每轮独立检查密钥权限和冻结预算。
@@ -170,6 +177,9 @@ len <= 128000
 管理员从工作空间进入「管理控制台」。所有新增策略保存在 PostgreSQL 中，无需修改环境变量或重启。初始不限流、不熔断、不重试、不推送告警。财务记账、权限校验和管理操作审计始终开启。
 
 ### 升级与账务
+
+- `m20261220_000008_pricing` 将已有定价记为初始版本，并替换冻结和结算函数。先备份数据库、主密钥并排空旧实例。价格回滚不等同于数据库降级。
+- 运营仪表盘展示请求量、Token、净消费、异常与拒绝的趋势及峰值。24 小时、7 天、30 天分别按 5 分钟、1 小时、6 小时聚合，空区间补零。
 
 - 升级前备份数据库和 `.routir-key`，避免新旧实例同时运行。`m20261218_000004_operations` 会锁定相关表，按账户当前余额生成期初事件，对未完成调用补录冻结，不重复扣除历史消费。迁移前的旧明细仍可在费用流水查看。为保护财务历史不提供自动降级，回退前需处理迁移后的新增交易。
 - 「我的账户 → 资金明细」记录充值、调整、冻结、释放、实扣和退款。每项有唯一 ID、来源编号、余额和冻结额快照；释放与实扣同事务提交。避免通过 SQL 直接改余额，这会产生对账差异。
@@ -187,6 +197,8 @@ len <= 128000
 - 归档渠道前先迁移项目和上游；归档上游会移除定时探测目标。恢复渠道或上游后需手动启用。归档销售价会暂停该模型计费路由，自动同步跳过该价格。永久删除必须先归档，保留历史账单所需的关联记录，清除已删除上游的凭证。
 
 ## 项目协作
+
+「分账与月账单」按 UTC 请求发起月份，按成员、密钥和计费模型归集。实验室归调用人，外部调用归密钥创建者，共享密钥不能识别具体持有人。可筛选成员并导出 CSV。退款冲减原月，冻结单列；历史账单动态重算，不是锁定的发票。分账只作成本归属，不从成员余额代扣。接口 `GET /api/projects/{project}/months/YYYY-MM`。
 
 项目所有者可在「设置」编辑名称、描述和渠道，按用户名管理成员，设置预算和模型别名，并管理全部密钥。只读成员可查看项目用量、密钥前缀和费用流水。开发者还可在实验室使用项目密钥，并创建和管理自己创建的密钥。所有密钥共用项目月预算，费用由所有者承担。单把密钥的策略只作用于该密钥，不是成员级额度。已有密钥明文不可回查。
 
@@ -211,6 +223,19 @@ curl https://your-host/v1/chat/completions \
 
 Responses 使用 `/v1/responses`；Responses WebSocket 使用同一路径升级连接，发送 `response.create` 事件。网关会保留流式响应、转发必要的请求头，并在断连时结算已观察到的用量。
 
+### Anthropic 与 Gemini
+
+在上游勾选 `messages` 或 `gemini`，地址使用供应商根地址或版本路径。上游拉取模型使用所选第一种协议。支持模型映射、项目别名、密钥权限、测活与实验室 JSON 调试。原生协议直通，不将 OpenAI 请求转换为其他协议。
+
+```sh
+curl "$BASE_URL/v1/messages" -H "x-api-key: $PROJECT_API_KEY" -H 'anthropic-version: 2023-06-01' -H 'Content-Type: application/json' \
+  -d '{"model":"YOUR_MODEL","max_tokens":128,"messages":[{"role":"user","content":"你好"}],"stream":true}'
+curl -N "$BASE_URL/v1beta/models/YOUR_MODEL:streamGenerateContent?alt=sse" -H "x-goog-api-key: $PROJECT_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"contents":[{"role":"user","parts":[{"text":"你好"}]}]}'
+```
+
+Gemini 非流式用 `:generateContent`，流式统一返回 SSE，支持 `/v1` 和 `/v1beta` 入口，上游使用 `/v1beta`。兼容 `?key=`，推荐使用请求头以免凭据进入代理访问日志。模型列表使用 `GET /v1/models`（Anthropic 请求头）或 `GET /v1beta/models`（Google 请求头）。
+
 ### 向量和重排
 
 上游勾选对应协议后，可在实验室的 JSON 页签调试。请求按原生路径转发，不转换各供应商的重排格式。向量和重排可使用仅返回 prompt_tokens 或 total_tokens 的用量数据。
@@ -232,7 +257,9 @@ curl "$BASE_URL/v1/rerank" -H "Authorization: Bearer $PROJECT_API_KEY" -H 'Conte
 - 用户注册/登录、首次管理员、停用用户、可选邮箱验证码
 - 项目、渠道、上游、优先级/权重、协议列表、模型映射、业务请求头转发
 - API Key 创建/停用、流式观测、请求历史、token 估算和费用
-- 模型单价维护、`models.dev` 同步、未定价模型筛选
+- 模型单价维护、`models.dev` 与 New API 选择性同步、未定价模型筛选
+- 新库默认工具单价为 `web_search` $10 / 千次、`file_search` $2.50 / 千次、`google_search` $14 / 千次查询。参考 [OpenAI](https://developers.openai.com/api/docs/pricing) 和 [Google](https://ai.google.dev/gemini-api/docs/pricing) 公开费率，不抵扣供应商免费额度。按请求计费的 Google 模型可单独覆盖 `google_search_grounded_prompt`。已执行第 8 条迁移的库不会自动改价。
+- 「计费管理 → 工具定价」按美元 / 千次设置默认价。已定价模型可按名称、前缀或正则筛选，选中后批量设置自定义价、免费或恢复继承。模型定价中移除覆盖表示继承，填 0 表示免费。Google 搜索按查询、按请求仅可启用一种正价。请求开始时保存生效单价，结算按实际工具次数乘渠道倍率。
 - 批量兑换码生成、后台 CSV 导出、兑换入账
 - 响应式管理控制台，桌面侧边栏和移动端抽屉导航
 
@@ -244,7 +271,7 @@ curl "$BASE_URL/v1/rerank" -H "Authorization: Bearer $PROJECT_API_KEY" -H 'Conte
 
 1. 在上游勾选图片生成和图片编辑，添加对外名（例如 `image2`），映射到上游实际模型（例如 `gpt-image-2`）。展开每个模型下的协议选项可限制该模型使用的端点，不选则继承上游全部协议。
 2. 在模型定价中为对外名定价。按 tokens 核算时，输出价为图片输出 tokens 的价格，图片输入价留空时沿用输入价。也可填写固定每张单价，Images 端点将只按成功返回的图片张数乘单价和渠道倍率结算。固定价不区分画幅或质量，0 表示免费。无 usage 的供应商应使用按张定价，否则只能估算文本，可能少计费用。
-3. 在项目的对话实验室切换到图像模式。生成使用 `POST /v1/images/generations`，编辑使用 `POST /v1/images/edits`。编辑支持 JSON 和 multipart 文件上传，均要求传 model。HTTP 请求体上限为 32 MiB。Chat 和 Responses 支持直接传递标准图片内容块，实际识图能力取决于所选上游模型。Responses 内置生图工具费用尚未拆单。
+3. 在项目的对话实验室切换到图像模式。生成使用 `POST /v1/images/generations`，编辑使用 `POST /v1/images/edits`。编辑支持 JSON 和 multipart 文件上传，均要求传 model。HTTP 请求体上限为 32 MiB。Chat 和 Responses 支持直接传递标准图片内容块，实际识图能力取决于所选上游模型。Responses 内置生图工具按 `image_generation` 计次。
 
 ```sh
 curl "$BASE_URL/v1/images/generations" -H "Authorization: Bearer $PROJECT_API_KEY" \
@@ -259,12 +286,12 @@ curl "$BASE_URL/v1/images/edits" -H "Authorization: Bearer $PROJECT_API_KEY" \
 |---|---|---|
 | P0 | 预冻结精度 | 补充分模型分词器、图片用量估算，核算预估差额 |
 | P0 | 异常恢复 | 对接供应商账单，核实断流、服务重启后的实际用量 |
-| P1 | 定价规则与版本 | 缓存写入、工具、画幅、质量，支持同步差异预览和回滚 |
 | P1 | 成本与利润 | 按模型、渠道、项目和日期对账导出 |
 | P1 | 告警 | 增加异常花费、失败率、价格缺失预警 |
-| P2 | 项目协作与月结 | 分账和月账单 |
 
 ## 回归测试
+
+在 `backend` 目录执行 `cargo build` 后运行 `uv run --python 3.12 --with pgserver --with 'psycopg[binary]' --with httpx python tests/native_billing.py`。测试使用临时 PostgreSQL 和模拟上游；命令前加 `TEST_LIVE_CATALOG=1` 可额外验证公开价格同步与撤销。
 
 在 backend 目录运行 `cargo test` 和 `cargo build`。集成测试使用本机模拟上游和独立随机 PostgreSQL schema，测试后清理。可设置 TEST_DATABASE_URL，默认从 backend/.env 读取 DATABASE_URL。测试服务占用 127.0.0.1:31991。
 

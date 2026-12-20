@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {onMounted,onUnmounted,ref} from 'vue'
+import {computed,onMounted,onUnmounted,ref} from 'vue'
 import {RefreshCw} from 'lucide-vue-next'
 import Paged from '../../components/common/Paged.vue'
 import {api} from '../../api/client'
@@ -11,6 +11,19 @@ const store=useWorkspaceStore()
 const days=ref(1),loading=ref(false),updated=ref('')
 const stats=ref<Row>(),models=ref<Row[]>([]),circuits=ref<Row[]>([])
 const price=(value:number|null)=>value==null?'—':money(value)
+const series=ref<Row[]>([]),step=ref(300),metric=ref('requests'),hover=ref<number>()
+const metrics={requests:'请求量',tokens:'Tokens',revenue:'净消费',failures:'异常与拒绝'}
+const values=computed(()=>series.value.map(row=>Number(row[metric.value])))
+const peak=computed(()=>Math.max(0,...values.value))
+const highest=computed(()=>values.value.indexOf(peak.value))
+const format=(value:number)=>metric.value==='revenue'?money(value):value.toLocaleString()
+const pos=(index:number)=>1000*index/Math.max(1,values.value.length-1)
+const height=(value:number)=>170-155*value/(peak.value||1)
+const points=computed(()=>values.value.map((value,index)=>`${pos(index)},${height(value)}`).join(' '))
+function inspect(event:PointerEvent){
+  const rect=(event.currentTarget as SVGElement).getBoundingClientRect()
+  hover.value=Math.round((event.clientX-rect.left)/rect.width*(values.value.length-1))
+}
 let timer:number
 async function load(){
   if(loading.value)return
@@ -18,6 +31,9 @@ async function load(){
   try{
     const {data}=await api.get('/ops/dashboard',{params:{days:days.value}})
     stats.value=data.totals
+    series.value=data.series
+    step.value=data.step
+    hover.value=undefined
     models.value=data.breakdown
     circuits.value=data.circuits
     updated.value=new Date().toLocaleTimeString()
@@ -41,6 +57,18 @@ onUnmounted(()=>clearInterval(timer))
       <RouterLink to="/funds"><small>净消费</small><b>{{money(stats.revenue)}}</b><small>已扣除退款 {{money(stats.refunds)}}</small></RouterLink>
       <RouterLink to="/costs"><small>已知采购成本</small><b>{{money(stats.cost)}}</b><small>{{stats.unknown}} 次请求缺少成本</small></RouterLink>
       <RouterLink to="/requests?status=abnormal"><small>已知毛利润</small><b>{{price(stats.profit)}}</b><small>未收足 {{money(stats.shortfall)}} · 核查异常 →</small></RouterLink>
+    </section>
+    <section v-if="series.length" class="panel form-section trend">
+      <div class="row"><h3>用量趋势</h3><small>每 {{step/60}} 分钟</small><div class="grow"/><select aria-label="趋势指标" v-model="metric"><option v-for="(name,key) in metrics" :key="key" :value="key">{{name}}</option></select></div>
+      <div class="row"><b>峰值 {{format(peak)}}</b><small v-if="peak">{{time(series[highest].stamp)}} 起</small><div class="grow"/><span v-if="hover!=null&&series[hover]">{{time(series[hover].stamp)}} · {{format(values[hover])}}</span></div>
+      <svg viewBox="0 0 1000 180" preserveAspectRatio="none" @pointermove="inspect" @pointerleave="hover=undefined" role="img" :aria-label="`趋势峰值 ${format(peak)}`">
+        <path v-for="line in [15,67,119,170]" :key="line" :d="`M0 ${line}h1000`" stroke="var(--line)"/>
+        <polygon :points="`0,170 ${points} 1000,170`" fill="var(--accent)" opacity=".09"/>
+        <polyline :points="points" fill="none" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>
+        <circle v-if="peak" :cx="pos(highest)" cy="15" r="5" fill="var(--accent)"/>
+        <path v-if="hover!=null" :d="`M${pos(hover)} 0v170`" stroke="currentColor" stroke-dasharray="4 4"/>
+      </svg>
+      <div class="row"><small>{{time(series[0].stamp)}}</small><div class="grow"/><small>{{time(series.at(-1)?.stamp) }} 起</small></div>
     </section>
     <nav class="row">
       <RouterLink to="/users">账户 <b>{{stats.users}}</b></RouterLink>
@@ -66,6 +94,7 @@ onUnmounted(()=>clearInterval(timer))
 </template>
 
 <style scoped>
+.trend{margin:24px 0}.trend svg{width:100%;height:190px;cursor:crosshair}.trend select{width:auto}.trend .row{flex-wrap:wrap}
 .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));border-block:1px solid var(--line);gap:20px;padding:22px 0}
 .metrics b{display:block;font-size:clamp(20px,2vw,28px);letter-spacing:-.035em;overflow-wrap:anywhere;margin:5px 0}
 nav{gap:28px;flex-wrap:wrap;padding:16px;background:var(--wash);margin-bottom:34px;font-size:13px}nav b{margin-left:8px}

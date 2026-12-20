@@ -12,11 +12,15 @@ FROM rust:1-alpine AS dependencies
 RUN apk add --no-cache gcc musl-dev
 WORKDIR /build/backend
 COPY backend/Cargo.toml backend/Cargo.lock ./
-COPY backend/migration/ ./migration/
-COPY backend/src/main.rs ./src/main.rs
-RUN cargo fetch --locked
+COPY backend/migration/Cargo.toml ./migration/
+RUN mkdir -p src migration/src \
+    && echo 'fn main() {}' > src/main.rs \
+    && touch migration/src/lib.rs \
+    && cargo build --release --locked --bin routir \
+    && cargo clean --release -p routir -p routir-migration
 
 FROM dependencies AS backend
+COPY backend/migration/src/ ./migration/src/
 COPY backend/src/ ./src/
 COPY --from=console /build/frontend/dist/ ./console-dist/
 RUN cargo build --release --locked --bin routir

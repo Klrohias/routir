@@ -48,7 +48,7 @@ async function save() {
       <form v-else @submit.prevent="save">
         <label v-if="['projects','keys','channels'].includes(type)">名称<input required maxlength="128" v-model.trim="form.name" autofocus></label>
         <label v-if="['projects','channels'].includes(type)">描述<input v-model="form.description"></label>
-        <label v-if="type==='projects'">所属渠道<select required v-model="form.channel_id"><option v-if="!form.channel_id" disabled value="">{{ available.length ? '请选择可用渠道' : '暂无可用渠道' }}</option><option v-for="channel in available" :key="channel.id" :value="channel.id" :disabled="!channel.enabled">{{ channel.name }} · ×{{ channel.multiplier }}</option></select>
+        <label v-if="type==='projects'">所属渠道<select required v-model="form.channel_id"><option v-if="!form.channel_id" disabled value="">{{ available.length ? '请选择可用渠道' : '暂无可用渠道' }}</option><option v-for="channel in available" :key="channel.id" :value="channel.id" :disabled="!channel.enabled">{{ channel.name }} · ×{{ channel.multiplier }}{{ channel.description ? ' · '+channel.description : '' }}</option></select>
           <small v-if="!available.length">{{ store.admin ? '请先创建或启用渠道' : '请联系管理员启用渠道' }}</small>
           <small v-else-if="item.channel_enabled===false">原渠道「{{ item.channel }}」已停用，请重新选择。</small>
         </label>

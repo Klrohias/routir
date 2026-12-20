@@ -91,7 +91,7 @@ async function save(){
         <label>描述<textarea rows="2" :disabled="!owner" v-model="details.description"/></label>
         <label>所属渠道<select required v-model="details.channel_id" :disabled="!owner">
           <option v-if="!store.project?.channel_enabled" :value="store.project?.channel_id">{{store.project?.channel}}（已停用）</option>
-          <option v-for="channel in channels" :key="channel.id" :value="channel.id">{{channel.name}} · ×{{channel.multiplier}}</option>
+          <option v-for="channel in channels" :key="channel.id" :value="channel.id">{{channel.name}} · ×{{channel.multiplier}}{{channel.description?' · '+channel.description:''}}</option>
         </select></label>
         <small v-if="details.channel_id!==store.project?.channel_id">切换渠道会影响所有密钥的路由和计费。保存后请检查别名目标是否可用。</small>
         <div v-if="owner"><button class="primary" :disabled="busy"><Check/>保存项目信息</button></div>

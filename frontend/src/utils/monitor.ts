@@ -1,5 +1,7 @@
 import type { Row } from '../types/workspace'
 export const presets:Row={
+  messages:{messages:[{role:'user',content:'Reply OK'}],max_tokens:32},
+  gemini:{contents:[{role:'user',parts:[{text:'Reply OK'}]}],generationConfig:{maxOutputTokens:32}},
   'chat/completions':{messages:[{role:'user',content:'Reply OK'}],stream:true,stream_options:{include_usage:true},max_completion_tokens:32},
   responses:{input:'Reply OK',stream:true,max_output_tokens:32},
   'responses.ws':{input:'Reply OK',max_output_tokens:32},

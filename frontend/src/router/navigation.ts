@@ -41,10 +41,12 @@ export const pages = {
   live: ['实时观测', Activity],
   usage: ['用量统计', ChartNoAxesCombined],
   team: ['设置', Settings],
+  statement: ['分账与月账单', ReceiptText],
   channels: ['渠道管理', Network],
   upstreams: ['上游管理', Server],
   monitor: ['模型监控', Activity],
   prices: ['模型定价', Tags],
+  tools: ['工具定价', SlidersHorizontal],
   sync: ['定价同步', RefreshCw],
   codes: ['兑换码', Ticket],
   users: ['用户管理', Users],
@@ -55,11 +57,11 @@ export type Page = keyof typeof pages
 
 export const workspace: Page[] = ['projects', 'catalog']
 export const account: Page[] = ['ledger', 'wallet', 'billing', 'notices', 'profile']
-export const projectMenu: Page[] = ['overview', 'studio', 'keys', 'live', 'usage', 'ledger', 'team']
+export const projectMenu: Page[] = ['overview', 'studio', 'keys', 'live', 'usage', 'ledger', 'statement', 'team']
 export const adminGroups:Record<string,Page[]> = {
   平台运营: ['dashboard','requests','users','audit'],
   网关管理: ['channels','upstreams','monitor','controls','archive'],
-  计费管理: ['prices','sync','costs','funds','reconcile','codes'],
+  计费管理: ['prices','tools','sync','costs','funds','reconcile','codes'],
   系统管理: ['settings'],
 }
 export const platform = Object.values(adminGroups).flat()

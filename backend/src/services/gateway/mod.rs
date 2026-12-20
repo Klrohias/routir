@@ -18,9 +18,12 @@ mod tests;
 mod usage;
 mod websocket;
 pub(crate) use http::forward;
+pub(super) use http::native_request;
 pub(super) use usage::Usage;
 pub(crate) use websocket::session;
-pub const PROTOCOLS: [&str; 6] = [
+pub const PROTOCOLS: [&str; 8] = [
+    "messages",
+    "gemini",
     "embeddings",
     "rerank",
     "chat/completions",

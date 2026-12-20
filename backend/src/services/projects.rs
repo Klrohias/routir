@@ -187,6 +187,34 @@ pub(crate) async fn toggle_key(
     Ok(result)
 }
 
+pub(crate) async fn monthly(app: App, headers: HeaderMap, project: Uuid, month: String) -> Result {
+    authorize(&app, &headers, project).await?;
+    let start = chrono::NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d")
+        .map_err(|_| bad("请选择有效月份"))?;
+    if month.len() != 7
+        || month.as_str() < "1970-01"
+        || month > chrono::Utc::now().format("%Y-%m").to_string()
+    {
+        return Err(bad("请选择有效月份"));
+    }
+    one(&app.db,"WITH entries AS (
+       SELECT coalesce(l.actor_id,k.created_by) member_id,u.username member,k.id key_id,k.name key_name,k.key_prefix,
+         coalesce(l.billable_model,l.model) model,l.cost,coalesce(r.amount,0) refund,
+         l.input_tokens+l.output_tokens tokens,l.tool_cost, l.finished_at IS NULL pending,
+         CASE WHEN l.finished_at IS NULL THEN l.reserved ELSE 0 END frozen
+       FROM usage_logs l JOIN api_keys k ON k.id=l.api_key_id JOIN users u ON u.id=coalesce(l.actor_id,k.created_by)
+       LEFT JOIN money_events r ON r.reference=l.id AND r.kind='refund'
+       WHERE l.project_id=$1 AND l.created_at>=($2::date::timestamp AT TIME ZONE 'UTC')
+         AND l.created_at<(($2::date+interval '1 month') AT TIME ZONE 'UTC')
+    ), grouped AS (
+       SELECT member_id,member,key_id,key_name,key_prefix,model,count(*) requests,sum(tokens) tokens,
+         sum(cost) gross,sum(refund) refund,sum(cost-refund) net,sum(tool_cost) tool_cost,sum(frozen) frozen,count(*) FILTER(WHERE pending) pending
+       FROM entries GROUP BY member_id,member,key_id,key_name,key_prefix,model
+    ) SELECT jsonb_build_object('rows',coalesce(jsonb_agg(to_jsonb(grouped) ORDER BY member,key_name,model),'[]'),
+       'gross',coalesce(sum(gross),0),'refund',coalesce(sum(refund),0),'net',coalesce(sum(net),0),
+       'frozen',coalesce(sum(frozen),0),'pending',coalesce(sum(pending),0)) FROM grouped",vec![project.into(),start.into()]).await
+}
+
 pub(crate) async fn usage(app: App, headers: HeaderMap, project: Uuid, page: Page) -> Result {
     authorize(&app, &headers, project).await?;
     let days = page.days.unwrap_or(1);
@@ -399,5 +427,5 @@ pub(crate) async fn ledger(app: App, headers: HeaderMap, filter: Ledger) -> Resu
         FROM money_events WHERE user_id=$1 AND kind='refund' AND $2 IS NULL
     ) SELECT detail FROM entries WHERE ($3::text IS NULL OR status=$3 OR ($3='failed' AND status IN ('incomplete','error','interrupted','expired','rejected')))
     AND ($4::text IS NULL OR concat_ws(' ',id::text,detail->>'request_id',detail->>'project',detail->>'model',detail->>'billable_model',detail->>'key_name',detail->>'key_prefix',detail->>'protocol') ILIKE '%'||$4||'%')
-    ORDER BY created_at DESC,id DESC LIMIT 51 OFFSET $5",vec![user.id.into(),filter.project.into(),filter.status.into(),filter.q.into(),i64::from(filter.offset.unwrap_or_default()).into()]).await
+    ORDER BY created_at DESC,id DESC LIMIT 51 OFFSET $5",vec![user.id.into(),filter.project.into(),filter.status.into(),filter.q.into(),i64::from(filter.offset.unwrap_or_default()).into()]).await.map(super::pricing::describe_rows)
 }

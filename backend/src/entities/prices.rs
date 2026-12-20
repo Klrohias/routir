@@ -13,6 +13,8 @@ pub(crate) struct Preview {
 
 #[derive(Deserialize)]
 pub(crate) struct Price {
+    #[serde(default)]
+    pub(crate) extras: Extras,
     pub(crate) expression: Option<String>,
     pub(crate) model: String,
     pub(crate) input_price: Option<f64>,
@@ -22,6 +24,15 @@ pub(crate) struct Price {
     pub(crate) cached_price: Option<f64>,
     #[serde(default)]
     pub(crate) tiers: Vec<Data>,
+}
+
+#[derive(Default, Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct Extras {
+    pub write: Option<f64>,
+    pub write_1h: Option<f64>,
+    pub tools: std::collections::BTreeMap<String, f64>,
+    pub images: std::collections::BTreeMap<String, f64>,
 }
 
 #[derive(Default, Deserialize)]

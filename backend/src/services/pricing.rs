@@ -6,6 +6,8 @@ use chrono::{Datelike, Timelike, Utc};
 use logos::Logos;
 use serde_json::{json, Value as Data};
 use std::collections::HashMap;
+mod description;
+pub(super) use description::{describe, describe_rows};
 
 #[derive(Logos, PartialEq)]
 #[logos(skip r"[ \t\r\n]+")]

@@ -13,7 +13,10 @@ pub async fn serve(method: Method, uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     if path == ".gitkeep"
         || !matches!(method, Method::GET | Method::HEAD)
-        || matches!(path.split('/').next(), Some("api" | "v1" | "health"))
+        || matches!(
+            path.split('/').next(),
+            Some("api" | "v1" | "v1beta" | "health")
+        )
     {
         return StatusCode::NOT_FOUND.into_response();
     }

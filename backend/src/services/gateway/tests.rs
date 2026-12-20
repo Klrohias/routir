@@ -7,6 +7,51 @@ use super::{
 };
 
 #[test]
+fn named_tools_match_declarations_and_calls() {
+    let declared = super::usage::declared_tools(
+        &json!({"tools":[{"type":"function","function":{"name":"weather"}},{"name":"quote","input_schema":{}},{"functionDeclarations":[{"name":"stock"}]}]}),
+    );
+    let mut usage = Usage::default();
+    usage.event(&json!({"output":[{"type":"function_call","name":"weather"},{"type":"message"}],"content":[{"type":"tool_use","name":"quote"}],"candidates":[{"content":{"parts":[{"functionCall":{"name":"stock"}}]}}]}));
+    assert_eq!(declared, usage.tools);
+    assert_eq!(usage.tools["weather"], 1);
+    assert_eq!(usage.tools.len(), 3);
+}
+
+#[test]
+fn native_usage_and_tool_events() {
+    let mut usage = Usage::default();
+    usage.event(&json!({"type":"message_start","message":{"usage":{"input_tokens":30,"cache_creation_input_tokens":20,"cache_creation":{"ephemeral_1h_input_tokens":5},"cache_read_input_tokens":10}}}));
+    usage.event(&json!({"type":"content_block_start","content_block":{"type":"server_tool_use","name":"web_search"}}));
+    usage.event(&json!({"type":"message_delta","usage":{"output_tokens":4,"server_tool_use":{"web_search_requests":1}}}));
+    assert_eq!(
+        (
+            usage.input,
+            usage.output,
+            usage.cached,
+            usage.details.cc,
+            usage.details.cc1h
+        ),
+        (Some(60), Some(4), 10, 15, 5)
+    );
+    assert_eq!(usage.tools["web_search"], 1);
+    let mut usage = Usage::default();
+    usage.event(&json!({"usageMetadata":{"promptTokenCount":40,"totalTokenCount":52,"cachedContentTokenCount":20},"candidates":[{"finishReason":"STOP","groundingMetadata":{"webSearchQueries":["one","two"]}}]}));
+    assert_eq!(
+        (usage.input, usage.output, usage.cached),
+        (Some(40), Some(12), 20)
+    );
+    assert_eq!(usage.tools["google_search"], 2);
+    assert_eq!(usage.tools["google_search_grounded_prompt"], 1);
+    let mut usage = Usage::default();
+    usage.event(&json!({"type":"response.output_item.done","item":{"type":"file_search_call"}}));
+    usage.event(
+        &json!({"type":"response.completed","response":{"output":[{"type":"file_search_call"}]}}),
+    );
+    assert_eq!(usage.tools["file_search"], 1);
+}
+
+#[test]
 fn image_estimate_excludes_embedded_pixels() {
     let prompt = json!({"input":[{"type":"input_image","image_url":"data:image/png;base64,AAAA"}]});
     let mut larger = prompt.clone();

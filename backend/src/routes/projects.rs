@@ -27,6 +27,17 @@ pub fn routes() -> Router<App> {
             put(toggle_key).delete(delete_key),
         )
         .route("/api/projects/:project/usage", get(usage))
+        .route("/api/projects/:project/months/:month", get(monthly))
+}
+
+async fn monthly(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path((project, month)): Path<(Uuid, String)>,
+) -> Result<Json<Data>> {
+    service::monthly(app, headers, project, month)
+        .await
+        .map(Json)
 }
 
 async fn toggle_project(

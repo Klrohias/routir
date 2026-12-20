@@ -24,6 +24,7 @@ pub(crate) struct Upstream {
 
 #[derive(Deserialize)]
 pub(crate) struct Connection {
+    pub(crate) protocol: Option<String>,
     pub(crate) id: Option<Uuid>,
     pub(crate) api_base: String,
     pub(crate) api_key: Option<String>,

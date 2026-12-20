@@ -18,7 +18,7 @@ const mode=ref<Mode>('responses')
 const tabs=[{id:'talk',label:'对话',icon:MessagesSquare},{id:'image',label:'图像',icon:Image},{id:'json',label:'JSON',icon:Braces}] as const
 type Tab=typeof tabs[number]['id']
 const tab=ref<Tab>('talk')
-const names:Record<Mode,string>={embeddings:'Embeddings',rerank:'Rerank',responses:'Responses',chat:'Chat Completions',generate:'图片生成',edit:'图片编辑'}
+const names:Record<Mode,string>={messages:'Anthropic Messages',gemini:'Gemini GenerateContent',embeddings:'Embeddings',rerank:'Rerank',responses:'Responses',chat:'Chat Completions',generate:'图片生成',edit:'图片编辑'}
 const options=computed(()=>Object.keys(names).filter(entry=>tab.value==='json'||(tab.value==='image'?['edit','generate']:['responses','chat']).includes(entry)) as Mode[])
 const instructions=ref('')
 const temperature=ref<number|''>('')
@@ -90,6 +90,10 @@ onUnmounted(()=>controller?.abort())
 function clear(){
   history.value=[]
   pictures.value=[]
+  if(tab.value==='json' && ['messages','gemini'].includes(mode.value)){
+    draft.value=JSON.stringify(mode.value==='messages'?{messages:[{role:'user',content:'你好'}],max_tokens:512}:{contents:[{role:'user',parts:[{text:'你好'}]}]},null,2)
+    return
+  }
   draft.value=tab.value==='json'?JSON.stringify(mode.value==='embeddings'?{input:'你好'}:mode.value==='rerank'?{query:'什么是向量检索？',documents:['向量表示语义','今天是星期一'],top_n:1}:mode.value==='chat'?{messages:[{role:'user',content:'你好'}]}:mode.value==='responses'?{input:'你好'}:mode.value==='edit'?{images:[{image_url:'https://example.com/image.png'}],prompt:'调整色彩'}:{prompt:'日落'},null,2):''
 }
 function selectTab(value:Tab){
@@ -171,7 +175,13 @@ function showCode(){
   try{
     const body=request(model.value||'YOUR_MODEL')
     const quote=(text:string)=>"'"+text.replaceAll("'","'\\''")+"'"
-    const parts=['curl -N '+quote(store.endpoint+'/'+endpoints[mode.value]),'-H "Authorization: Bearer $PROJECT_API_KEY"']
+    let url=store.endpoint+'/'+endpoints[mode.value]
+    if(mode.value==='gemini'){
+      url=store.endpoint.replace(/\/v1$/,'')+'/v1beta/models/'+encodeURIComponent(body.model)+':generateContent'
+      delete body.model
+      delete body.stream
+    }
+    const parts=['curl -N '+quote(url),'-H "Authorization: Bearer $PROJECT_API_KEY"']
     if(mode.value==='edit' && tab.value==='image'){
       for(const [field,value] of Object.entries(body))parts.push('--form-string '+quote(field+'='+value))
       pictures.value.forEach((item,index)=>parts.push('-F '+quote('image[]=@image-'+(index+1)+'.'+item.url.split(';')[0].split('/')[1])))
